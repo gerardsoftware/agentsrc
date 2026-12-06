@@ -2,13 +2,15 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 
 import { z } from "zod";
 
 import { OperationError } from "#errors.ts";
 import { createOpenCodeUsage } from "#harness/adapters/opencode/usage.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
+import { runInteractiveLogin, runStatusCommand, unknownStatuses } from "#harness/mcp-auth.ts";
+import type { McpAuth, McpAuthStatus } from "#harness/mcp-auth.ts";
 import type { Adapter, HarnessServer } from "#harness/registry.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { assertIgnoredFile } from "#local/git.ts";
@@ -87,6 +89,7 @@ export const OpenCode: Adapter = {
     },
 
     render,
+    auth: createOpenCodeAuth(),
   },
 
   usage: createOpenCodeUsage(),
@@ -160,6 +163,92 @@ async function readVersion() {
   } catch {
     return "";
   }
+}
+
+const MissingOpenCodeCli =
+  "The `opencode` command is not on PATH. agentsrc needs it to authenticate OpenCode MCP servers.";
+
+function createOpenCodeAuth(): McpAuth {
+  return {
+    supportsNoBrowser: false,
+    async status(scope, names) {
+      const result = await runStatusCommand("opencode", ["mcp", "list"], {
+        cwd: scope.root,
+      });
+
+      if (!result.ok) {
+        return unknownStatuses(names, result.reason);
+      }
+
+      return parseOpenCodeMcpList(result.stdout, names);
+    },
+    async login(scope, name) {
+      await requireSupportedVersion();
+      await runInteractiveLogin("opencode", ["mcp", "auth", name], {
+        cwd: scope.root,
+        missingMessage: MissingOpenCodeCli,
+      });
+    },
+  };
+}
+
+function parseOpenCodeMcpList(output: string, names: string[]) {
+  const wanted = new Set(names);
+  const statuses: Record<string, McpAuthStatus> = {};
+
+  for (const rawLine of stripVTControlCharacters(output).split(/\r?\n/u)) {
+    const line = rawLine.trim();
+
+    if (!line) {
+      continue;
+    }
+
+    const stripped = line.replace(/^(?:✓|✗|✘|○|●|!|⏸|⚠\uFE0F?|-)\s*/u, "");
+    const match = /^(?<name>\S+)(?:\s+(?<rest>.*))?$/u.exec(stripped);
+    const name = match?.groups?.name?.replace(/:$/u, "");
+
+    if (!name || !wanted.has(name)) {
+      continue;
+    }
+
+    statuses[name] = classifyOpenCodeStatus(line, (match?.groups?.rest ?? "").trim());
+  }
+
+  return statuses;
+}
+
+function classifyOpenCodeStatus(line: string, rest: string): McpAuthStatus {
+  const lower = rest.toLowerCase();
+
+  if (line.startsWith("✗") || line.startsWith("✘") || /^(?:failed|error)\b/u.test(lower)) {
+    return { state: "error", detail: rest || "Failed" };
+  }
+
+  if (lower.includes("needs_client_registration") || lower.includes("needs client registration")) {
+    return { state: "needs-auth", detail: "Needs client registration" };
+  }
+
+  if (
+    lower.includes("needs_auth") ||
+    lower.includes("needs auth") ||
+    lower.includes("needs authentication")
+  ) {
+    return { state: "needs-auth" };
+  }
+
+  if (line.startsWith("✓") || /^connected\b/u.test(lower)) {
+    return { state: "authenticated" };
+  }
+
+  if (/^disabled\b/u.test(lower)) {
+    return { state: "unknown", detail: "Disabled" };
+  }
+
+  if (rest) {
+    return { state: "unknown", detail: rest };
+  }
+
+  return { state: "unknown" };
 }
 
 function render(server: McpServer): ConfigTable {

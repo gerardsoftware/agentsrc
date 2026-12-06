@@ -6,6 +6,7 @@ import { OpenCode } from "#harness/adapters/opencode/index.ts";
 import { Pi } from "#harness/adapters/pi/index.ts";
 import { HarnessIds } from "#harness/ids.ts";
 import type { HarnessId } from "#harness/ids.ts";
+import type { McpAuth } from "#harness/mcp-auth.ts";
 import type { McpEntry } from "#manifest/schema.ts";
 import type { McpServer } from "#mcp/entry.ts";
 import type { Scope } from "#scope.ts";
@@ -67,6 +68,10 @@ export interface Adapter {
     /** Writes the server into the harness config. Returns a description of where it went. */
     add: (scope: Scope, server: McpServer) => Promise<string>;
     remove: (scope: Scope, name: string) => Promise<void>;
+    /** Absent when the harness has no CLI login/status command for remote MCP servers. */
+    auth?: McpAuth;
+    /** Shown when the harness requires manual in-app authentication instead of a CLI command. */
+    manualAuthHint?: string;
   };
 }
 
