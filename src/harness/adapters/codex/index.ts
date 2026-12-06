@@ -7,6 +7,8 @@ import { z } from "zod";
 import { OperationError } from "#errors.ts";
 import { createCodexUsage } from "#harness/adapters/codex/usage.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
+import { runInteractiveLogin, runStatusCommand, unknownStatuses } from "#harness/mcp-auth.ts";
+import type { McpAuth, McpAuthStatus } from "#harness/mcp-auth.ts";
 import type { Adapter, HarnessServer } from "#harness/registry.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { displayPath } from "#ledger.ts";
@@ -74,6 +76,7 @@ export const Codex: Adapter = {
     },
 
     render,
+    auth: createCodexAuth(),
   },
 
   usage: createCodexUsage(configDir),
@@ -83,6 +86,92 @@ export const Codex: Adapter = {
 
 function configDir() {
   return process.env.CODEX_HOME ?? path.join(homedir(), ".codex");
+}
+
+const MissingCodexCli =
+  "The `codex` command is not on PATH. agentsrc needs it to authenticate Codex MCP servers.";
+
+const CodexMcpListSchema = z.array(
+  z.object({
+    name: z.string(),
+    enabled: z.boolean().optional(),
+    auth_status: z.string().optional(),
+    transport: z
+      .object({
+        url: z.string().optional(),
+      })
+      .optional(),
+  })
+);
+
+function createCodexAuth(): McpAuth {
+  return {
+    requiresVerifiedUrl: true,
+    supportsNoBrowser: true,
+    async status(scope, names) {
+      const result = await runStatusCommand("codex", ["mcp", "list", "--json"], {
+        cwd: scope.root,
+      });
+
+      if (!result.ok) {
+        return unknownStatuses(names, result.reason);
+      }
+
+      try {
+        const parsed = CodexMcpListSchema.parse(JSON.parse(result.stdout));
+        const wanted = new Set(names);
+        const statuses: Record<string, McpAuthStatus> = {};
+
+        for (const item of parsed) {
+          if (wanted.has(item.name)) {
+            const status = classifyCodexStatus(item.auth_status);
+
+            if (item.transport?.url) {
+              status.url = item.transport.url;
+            }
+
+            statuses[item.name] = status;
+          }
+        }
+
+        return statuses;
+      } catch {
+        return unknownStatuses(names, "Unreadable `codex mcp list --json` output");
+      }
+    },
+    async login(scope, name, options) {
+      const args = ["mcp", "login", ...(options.noBrowser ? ["--no-browser"] : []), name];
+      await runInteractiveLogin("codex", args, {
+        cwd: scope.root,
+        missingMessage: MissingCodexCli,
+      });
+    },
+  };
+}
+
+function classifyCodexStatus(authStatus: string | undefined): McpAuthStatus {
+  switch (authStatus) {
+    case "o_auth":
+    case "bearer_token": {
+      return { state: "authenticated" };
+    }
+
+    case "not_logged_in": {
+      return { state: "needs-auth" };
+    }
+
+    case "unsupported": {
+      return { state: "unsupported", detail: "Auth unsupported" };
+    }
+
+    default: {
+      if (authStatus) {
+        return { state: "unknown", detail: authStatus };
+      }
+
+      return { state: "unknown" };
+    }
+  }
 }
 
 function configFile(scope: Scope) {

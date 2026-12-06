@@ -3,13 +3,15 @@ import { existsSync } from "node:fs";
 import { access, constants, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 
 import { z } from "zod";
 
 import { OperationError } from "#errors.ts";
 import { createClaudeUsage } from "#harness/adapters/claude-code/usage.ts";
 import { parseImported } from "#harness/import-value.ts";
+import { runInteractiveLogin, runStatusCommand, unknownStatuses } from "#harness/mcp-auth.ts";
+import type { McpAuth, McpAuthStatus } from "#harness/mcp-auth.ts";
 import type { Adapter, HarnessServer } from "#harness/registry.ts";
 import { createLinkedSkills } from "#harness/skill-dirs.ts";
 import {
@@ -168,6 +170,7 @@ export const ClaudeCode: Adapter = {
     },
 
     render,
+    auth: createClaudeAuth(),
   },
 
   usage: createClaudeUsage(configDir, userFile),
@@ -294,13 +297,16 @@ async function isExecutable(file: string) {
   }
 }
 
-async function claude(args: string[], cwd: string) {
+function getClaudeEnv() {
   const { CLAUDE_CONFIG_DIR: _relative, ...inherited } = process.env;
   const config = getConfigEnv();
-  const env = config === undefined ? inherited : { ...inherited, CLAUDE_CONFIG_DIR: config };
 
+  return config === undefined ? inherited : { ...inherited, CLAUDE_CONFIG_DIR: config };
+}
+
+async function claude(args: string[], cwd: string) {
   try {
-    await run("claude", args, { cwd, env });
+    await run("claude", args, { cwd, env: getClaudeEnv() });
   } catch (error) {
     const isMissing = error instanceof Error && "code" in error && error.code === "ENOENT";
 
@@ -311,6 +317,92 @@ async function claude(args: string[], cwd: string) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new OperationError(`\`claude ${args.slice(0, 2).join(" ")}\` failed: ${reason}`);
   }
+}
+
+function createClaudeAuth(): McpAuth {
+  return {
+    supportsNoBrowser: true,
+    async status(scope, names) {
+      const result = await runStatusCommand("claude", ["mcp", "list"], {
+        cwd: scope.root,
+        env: getClaudeEnv(),
+      });
+
+      if (!result.ok) {
+        return unknownStatuses(names, result.reason);
+      }
+
+      return parseClaudeMcpList(result.stdout, names);
+    },
+    async login(scope, name, options) {
+      const args = ["mcp", "login", ...(options.noBrowser ? ["--no-browser"] : []), name];
+      await runInteractiveLogin("claude", args, {
+        cwd: scope.root,
+        env: getClaudeEnv(),
+        missingMessage: MissingCli,
+      });
+    },
+  };
+}
+
+function parseClaudeMcpList(output: string, names: string[]) {
+  const wanted = new Set(names);
+  const statuses: Record<string, McpAuthStatus> = {};
+
+  for (const rawLine of stripVTControlCharacters(output).split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    const colon = line.indexOf(":");
+
+    if (colon < 1) {
+      continue;
+    }
+
+    const name = line.slice(0, colon).trim();
+
+    if (!wanted.has(name)) {
+      continue;
+    }
+
+    const rest = line.slice(colon + 1);
+    const separator = rest.lastIndexOf(" - ");
+    const tail = (separator === -1 ? rest : rest.slice(separator + 3)).trim();
+    statuses[name] = classifyClaudeStatus(tail);
+  }
+
+  return statuses;
+}
+
+function classifyClaudeStatus(text: string): McpAuthStatus {
+  const lower = text.toLowerCase();
+
+  if (lower.includes("needs authentication") || lower.includes("needs auth")) {
+    return { state: "needs-auth" };
+  }
+
+  if (lower.includes("pending approval")) {
+    return { state: "pending-approval" };
+  }
+
+  if (lower.includes("connected") || text.includes("✓")) {
+    return { state: "authenticated" };
+  }
+
+  if (
+    lower.includes("failed") ||
+    lower.includes("error") ||
+    text.includes("✗") ||
+    text.includes("✘")
+  ) {
+    const detail = text.replace(/^[✗✘!]\s*/u, "").trim();
+
+    return { state: "error", detail: detail || "Failed to connect" };
+  }
+
+  if (text) {
+    return { state: "unknown", detail: text };
+  }
+
+  return { state: "unknown" };
 }
 
 function render(server: McpServer): ConfigTable {

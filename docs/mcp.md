@@ -146,14 +146,37 @@ express.
 | `arc mcp install`           | Write declared servers into the selected agents' configuration.                       |
 | `arc mcp install <server>`  | Add and install a server with a complete command line. Use `arc mcp add` for prompts. |
 | `arc mcp list`              | Show servers, their status, and compatibility problems.                               |
+| `arc mcp auth [names...]`   | Check authentication status and log in remote servers across supported agents.        |
 | `arc mcp update [names...]` | Resolve newest package versions within configured ranges; omit names to update all.   |
 | `arc mcp remove <names...>` | Remove servers from the manifest and agent configuration.                             |
 
-`install` also accepts the alias `i`; `update` accepts `up`. Use `arc sync` to install both MCP
-servers and skills. Removing an inherited server sets its entry to `false` in your manifest.
+`install` also accepts the alias `i`; `update` accepts `up`; `auth` accepts `login`. Use `arc sync`
+to install both MCP servers and skills. Removing an inherited server sets its entry to `false` in
+your manifest.
 
 Preview changes with `--dry-run`. Use `-a <agent>` to limit agent selection and `-g` for global
 scope. See [CI](configuration.md#ci) for frozen installation checks.
+
+### Authenticate Remote Servers
+
+Run `arc mcp auth` after installing remote OAuth servers to check status across agents and run each
+supported agent's login command in sequence.
+
+```bash
+arc mcp auth
+arc mcp auth linear --force --no-browser
+arc mcp auth --status --json
+```
+
+- Without server names, `arc mcp auth` targets remote servers that do not set an `Authorization`
+  header.
+- Agents already reported as authenticated are skipped unless you pass `--force`.
+- `--status` checks status without starting any login flow. Combine `--status` or `--dry-run` with
+  `--json` for machine-readable output.
+- `--no-browser` prints the authorization URL instead of opening a browser on agents that support it
+  (`claude-code` and `codex`).
+- CLI login supports Claude Code, Codex, and OpenCode. Antigravity requires manual authentication
+  through `/mcp` in `agy` or the Antigravity app.
 
 ### Choose from a List
 

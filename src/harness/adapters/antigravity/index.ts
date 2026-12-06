@@ -83,6 +83,8 @@ export const Antigravity: Adapter = {
     },
 
     render,
+    manualAuthHint:
+      "Run `agy` and use `/mcp` → Authenticate, or authenticate in the Antigravity app.",
   },
 
   usage: createAntigravityUsage(),
