@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { OperationError } from "#errors.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
-import type { Adapter, HarnessServer } from "#harness/registry.ts";
+import type { HarnessServer, SkillAdapter } from "#harness/registry.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { displayPath } from "#ledger.ts";
 import { assertIgnoredFile } from "#local/git.ts";
@@ -24,7 +24,7 @@ import { readText } from "#util/read-text.ts";
 const ServersKey = "mcpServers";
 
 /** Pi reads `.agents/skills` in a project and `~/.agents/skills` globally, so it needs no links. */
-export const Pi: Adapter = {
+export const Pi: SkillAdapter = {
   detect: (scope) =>
     scope?.kind === "project" ? existsSync(path.join(scope.root, ".pi")) : existsSync(agentDir()),
 

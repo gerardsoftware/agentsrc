@@ -7,7 +7,7 @@ import { z } from "zod";
 import { OperationError } from "#errors.ts";
 import { createCodexUsage } from "#harness/adapters/codex/usage.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
-import type { Adapter, HarnessServer } from "#harness/registry.ts";
+import type { HarnessServer, SkillAdapter } from "#harness/registry.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { displayPath } from "#ledger.ts";
 import { assertIgnoredFile } from "#local/git.ts";
@@ -25,7 +25,7 @@ import { parseToml, removeTomlValue, setTomlValue } from "#util/toml-edit.ts";
 const ServersKey = "mcp_servers";
 const BearerPrefix = "Bearer ";
 
-export const Codex: Adapter = {
+export const Codex: SkillAdapter = {
   detect: (scope) =>
     scope?.kind === "project"
       ? existsSync(path.join(scope.root, ".codex"))

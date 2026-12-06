@@ -10,6 +10,7 @@ import type { McpServer } from "#mcp/entry.ts";
 import { isVersionInRange, resolveVersion } from "#mcp/npm.ts";
 import { agentsLockPath } from "#scope.ts";
 import { isSameValue } from "#util/config-value.ts";
+import type { ConfigTable } from "#util/config-value.ts";
 import type { Workspace } from "#workspace.ts";
 
 /** One change to one harness config. */
@@ -33,6 +34,8 @@ export interface ServerRow {
 
 export interface Plan {
   actions: Action[];
+  /** Ownership claims for self-managed adapters whose server was already deleted outside agentsrc. */
+  staleClaims: { adapter: Adapter; name: string }[];
   /** What `lock.mcp` must hold after the plan is applied. */
   locked: Record<string, LockedServer>;
   /** True when the lock on disk differs from `locked`. */
@@ -65,7 +68,8 @@ export interface PlanOptions {
  */
 export async function planServers(workspace: Workspace, options: PlanOptions): Promise<Plan> {
   const declared = Object.entries(workspace.manifest.mcp);
-  const acting = getActingAdapters(workspace);
+  const active = await getActiveAdapters(workspace);
+  const acting = getActingAdapters(workspace, active);
   const actions: Action[] = [];
   const locked: Record<string, LockedServer> = {};
   const rows: ServerRow[] = [];
@@ -73,7 +77,8 @@ export async function planServers(workspace: Workspace, options: PlanOptions): P
   let hasTargets = false;
 
   for (const [name, { declaredIn, entry }] of declared) {
-    const targets = getTargets(workspace, entry);
+    // oxlint-disable-next-line no-await-in-loop
+    const targets = await getTargets(workspace, name, entry, active);
     hasTargets ||= targets.length > 0;
 
     const row = {
@@ -92,7 +97,19 @@ export async function planServers(workspace: Workspace, options: PlanOptions): P
       continue;
     }
 
-    locked[name] = pin;
+    // oxlint-disable-next-line no-await-in-loop
+    const declaredTargets = await getDeclaredTargets(workspace, name, entry, active);
+    const previousOwned = workspace.lock.mcp[name]?.owned;
+
+    const onlySelfManaged =
+      targets.length > 0
+        ? targets.every((adapter) => adapter.mcp.isManaged !== undefined)
+        : previousOwned === false ||
+          (previousOwned === undefined &&
+            declaredTargets.length > 0 &&
+            declaredTargets.every((adapter) => adapter.mcp.isManaged !== undefined));
+
+    locked[name] = onlySelfManaged ? { ...pin, owned: false } : pin;
     const server = createServer(name, entry, pin.version);
     // oxlint-disable-next-line no-await-in-loop
     const found = await planServer(workspace, server, targets, options);
@@ -107,52 +124,144 @@ export async function planServers(workspace: Workspace, options: PlanOptions): P
     rows.push(result);
   }
 
-  const cleanup = await planCleanup(workspace, acting);
+  const cleanup = await planCleanup(workspace, acting, active);
   const untracked = await findUntracked(workspace, acting);
+
   // A limited cleanup must retain ownership while another harness still holds the server.
-  const excluded = AllAdapters.filter((adapter) => !acting.includes(adapter));
-  const remaining = await Promise.all(excluded.map((adapter) => listHarness(workspace, adapter)));
+  const excluded = active.filter(
+    (adapter) => !acting.includes(adapter) && adapter.mcp.supportsScope?.(workspace.scope) !== false
+  );
 
-  for (const server of remaining.flat()) {
-    const previous = workspace.lock.mcp[server.name];
+  for (const adapter of excluded) {
+    // oxlint-disable-next-line no-await-in-loop
+    const remaining = await listHarness(workspace, adapter);
 
-    if (previous !== undefined && locked[server.name] === undefined) {
-      locked[server.name] = previous;
+    for (const server of remaining) {
+      const previous = workspace.lock.mcp[server.name];
+
+      if (
+        previous !== undefined &&
+        // oxlint-disable-next-line no-await-in-loop
+        (await isAdapterManaged(workspace, adapter, server.name))
+      ) {
+        const current = locked[server.name];
+
+        if (current === undefined) {
+          locked[server.name] = previous;
+        } else if (adapter.mcp.isManaged === undefined && current.owned === false) {
+          const { owned: _dropped, ...ownedByLegacy } = current;
+          locked[server.name] = ownedByLegacy;
+        }
+      }
     }
   }
 
   return {
-    actions: [...cleanup, ...actions],
+    actions: [...cleanup.actions, ...actions],
     clashes,
     hasTargets,
     isLockStale: !isSameLock(workspace.lock.mcp, locked),
     locked,
     rows: [...rows, ...untracked],
+    staleClaims: cleanup.staleClaims,
   };
 }
 
-/** The adapters this run may change: all of them, or the ones `--agent` names. */
-function getActingAdapters(workspace: Workspace) {
-  const limit = workspace.flags.agents;
+/**
+ * The adapters that participate in this run. Opt-in adapters only participate when explicitly
+ * targeted by `--agent`, referenced in the manifest, or still owning servers in this scope.
+ */
+async function getActiveAdapters(workspace: Workspace) {
+  const active: Adapter[] = [];
 
-  return limit ? AllAdapters.filter((adapter) => limit.includes(adapter.id)) : AllAdapters;
+  for (const adapter of AllAdapters) {
+    if (!adapter.optIn) {
+      active.push(adapter);
+      continue;
+    }
+
+    const isReferenced =
+      workspace.flags.agents?.includes(adapter.id) === true ||
+      workspace.manifest.agents?.includes(adapter.id) === true ||
+      Object.values(workspace.manifest.mcp).some(
+        ({ entry }) => entry.agents?.includes(adapter.id) === true
+      );
+
+    // oxlint-disable-next-line no-await-in-loop
+    if (isReferenced || (await adapter.mcp.hasManaged?.(workspace.scope)) === true) {
+      active.push(adapter);
+    }
+  }
+
+  return active;
 }
 
-function getTargets(workspace: Workspace, entry: McpEntry) {
-  return selectAdapters({
+/** The adapters this run may change: all active ones, or the ones `--agent` names. */
+function getActingAdapters(workspace: Workspace, active: Adapter[]) {
+  const limit = workspace.flags.agents;
+
+  return limit ? AllAdapters.filter((adapter) => limit.includes(adapter.id)) : active;
+}
+
+async function getTargets(workspace: Workspace, name: string, entry: McpEntry, active: Adapter[]) {
+  const base = selectAdapters({
     entry: entry.agents,
     flag: workspace.flags.agents,
     manifest: workspace.manifest.agents,
   });
+
+  if (
+    entry.agents !== undefined ||
+    workspace.manifest.agents !== undefined ||
+    workspace.flags.agents !== undefined
+  ) {
+    return base;
+  }
+
+  return await withOptedInTargets(workspace, name, base, active);
 }
 
 /** The harnesses that should hold the entry when no `--agent` flag limits the run. */
-function getDeclaredTargets(workspace: Workspace, entry: McpEntry) {
-  return selectAdapters({
+async function getDeclaredTargets(
+  workspace: Workspace,
+  name: string,
+  entry: McpEntry,
+  active: Adapter[]
+) {
+  const base = selectAdapters({
     entry: entry.agents,
     flag: undefined,
     manifest: workspace.manifest.agents,
   });
+
+  if (entry.agents !== undefined || workspace.manifest.agents !== undefined) {
+    return base;
+  }
+
+  return await withOptedInTargets(workspace, name, base, active);
+}
+
+/** Keeps an opt-in adapter targeted for a server it already owns when the manifest lists no `agents`. */
+async function withOptedInTargets(
+  workspace: Workspace,
+  name: string,
+  base: Adapter[],
+  active: Adapter[]
+) {
+  const extras: Adapter[] = [];
+
+  for (const adapter of active) {
+    if (
+      adapter.optIn &&
+      !base.includes(adapter) &&
+      // oxlint-disable-next-line no-await-in-loop
+      (await isAdapterManaged(workspace, adapter, name))
+    ) {
+      extras.push(adapter);
+    }
+  }
+
+  return extras.length === 0 ? base : [...base, ...extras];
 }
 
 /** Decides the lock record of an entry: its hash and, for a package, the pinned version. */
@@ -203,7 +312,6 @@ async function planServer(
   targets: Adapter[],
   options: PlanOptions
 ) {
-  const isManaged = server.name in workspace.lock.mcp;
   const actions: Action[] = [];
   const clashes: string[] = [];
   const statuses: Status[] = [];
@@ -226,8 +334,10 @@ async function planServer(
     // Harness files are few and local; reading them in order keeps the plan deterministic.
     // oxlint-disable-next-line no-await-in-loop
     const existing = await findHarness(workspace, adapter, server.name);
+    // oxlint-disable-next-line no-await-in-loop
+    const isManaged = await isAdapterManaged(workspace, adapter, server.name);
 
-    const reason = getReason(existing?.config, rendered, options.force);
+    const reason = getReason(adapter, existing?.config, rendered, options.force);
     const isClash = existing !== undefined && !isManaged && !options.force;
 
     if (isClash) {
@@ -248,8 +358,9 @@ async function planServer(
 }
 
 function getReason(
+  adapter: Adapter,
   existing: HarnessConfig,
-  rendered: HarnessConfig,
+  rendered: ConfigTable,
   force: boolean
 ): "missing" | "modified" | "forced" | undefined {
   if (existing === undefined) {
@@ -260,7 +371,11 @@ function getReason(
     return "forced";
   }
 
-  return isSameValue(existing, rendered) ? undefined : "modified";
+  const same = adapter.mcp.isSameConfig
+    ? adapter.mcp.isSameConfig(existing, rendered)
+    : isSameValue(existing, rendered);
+
+  return same ? undefined : "modified";
 }
 
 type HarnessConfig = Parameters<typeof isSameValue>[0];
@@ -279,29 +394,74 @@ function summarize(statuses: Status[]): Status {
  * or the harness is no longer a target. It asks every adapter, because the lock holds no harness
  * data.
  */
-async function planCleanup(workspace: Workspace, acting: Adapter[]): Promise<Action[]> {
+async function planCleanup(
+  workspace: Workspace,
+  acting: Adapter[],
+  active: Adapter[]
+): Promise<{ actions: Action[]; staleClaims: { adapter: Adapter; name: string }[] }> {
   const actions: Action[] = [];
+  const staleClaims: { adapter: Adapter; name: string }[] = [];
 
   for (const adapter of acting) {
     // oxlint-disable-next-line no-await-in-loop
     const servers = await listHarness(workspace, adapter);
+    const present = new Set(servers.map((server) => server.name));
 
     for (const server of servers) {
-      const isManaged = server.name in workspace.lock.mcp;
+      // oxlint-disable-next-line no-await-in-loop
+      const isManaged = await isAdapterManaged(workspace, adapter, server.name);
       const declared = workspace.manifest.mcp[server.name];
-
-      const isTarget =
-        declared !== undefined &&
-        (getDeclaredTargets(workspace, declared.entry).includes(adapter) ||
-          getTargets(workspace, declared.entry).includes(adapter));
+      // oxlint-disable-next-line no-await-in-loop
+      const isTarget = await isTargeted(workspace, server.name, declared?.entry, adapter, active);
 
       if (isManaged && !isTarget) {
         actions.push({ adapter, kind: "remove", name: server.name });
       }
     }
+
+    if (adapter.mcp.listManaged !== undefined) {
+      // oxlint-disable-next-line no-await-in-loop
+      const managed = await adapter.mcp.listManaged(workspace.scope);
+
+      for (const name of managed) {
+        if (present.has(name)) {
+          continue;
+        }
+
+        const declared = workspace.manifest.mcp[name];
+        // oxlint-disable-next-line no-await-in-loop
+        const isTarget = await isTargeted(workspace, name, declared?.entry, adapter, active);
+
+        if (!isTarget) {
+          staleClaims.push({ adapter, name });
+        }
+      }
+    }
   }
 
-  return actions;
+  return { actions, staleClaims };
+}
+
+async function isTargeted(
+  workspace: Workspace,
+  name: string,
+  entry: McpEntry | undefined,
+  adapter: Adapter,
+  active: Adapter[]
+) {
+  if (entry === undefined) {
+    return false;
+  }
+
+  const declared = await getDeclaredTargets(workspace, name, entry, active);
+
+  if (declared.includes(adapter)) {
+    return true;
+  }
+
+  const targets = await getTargets(workspace, name, entry, active);
+
+  return targets.includes(adapter);
 }
 
 /** Servers in harness files that agentsrc neither manages nor declares. */
@@ -315,7 +475,8 @@ async function findUntracked(workspace: Workspace, acting: Adapter[]): Promise<S
     for (const server of servers) {
       // A name of the other manifest is not untracked here, and must never be offered for import.
       const isKnown =
-        server.name in workspace.lock.mcp ||
+        // oxlint-disable-next-line no-await-in-loop
+        (await isAdapterManaged(workspace, adapter, server.name)) ||
         server.name in workspace.manifest.mcp ||
         workspace.peer?.mcp.has(server.name) === true;
 
@@ -332,6 +493,16 @@ async function findUntracked(workspace: Workspace, acting: Adapter[]): Promise<S
     source: "",
     status: "untracked",
   }));
+}
+
+async function isAdapterManaged(workspace: Workspace, adapter: Adapter, name: string) {
+  if (adapter.mcp.isManaged !== undefined) {
+    return await adapter.mcp.isManaged(workspace.scope, name);
+  }
+
+  const pin = workspace.lock.mcp[name];
+
+  return pin !== undefined && pin.owned !== false;
 }
 
 function describeEntry(entry: McpEntry) {
@@ -353,6 +524,7 @@ function isSameLock(current: Record<string, LockedServer>, next: Record<string, 
 
       return (
         before?.hash === after?.hash &&
+        (before?.owned ?? true) === (after?.owned ?? true) &&
         before?.package === after?.package &&
         before?.version === after?.version
       );

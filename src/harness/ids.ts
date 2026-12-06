@@ -6,6 +6,7 @@ export const HarnessIds = [
   "antigravity",
   "pi",
   "oh-my-pi",
+  "t3code",
 ] as const;
 
 export type HarnessId = (typeof HarnessIds)[number];
@@ -18,6 +19,7 @@ export const HarnessNames = {
   antigravity: "Antigravity",
   pi: "Pi",
   "oh-my-pi": "oh-my-pi",
+  t3code: "T3 Code",
 } as const satisfies Record<HarnessId, string>;
 
 /** Joins harness ids as product names in a stable order, such as "Claude Code, Codex". */

@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, readdir, readlink, rm, symlink, writeFile } from "nod
 import path from "node:path";
 
 import { OperationError } from "#errors.ts";
-import type { Adapter, HarnessSkill } from "#harness/registry.ts";
+import type { HarnessSkill, SkillOperations } from "#harness/registry.ts";
 import { skillsDir } from "#scope.ts";
 import type { Scope } from "#scope.ts";
 import { readText } from "#util/read-text.ts";
@@ -40,7 +40,7 @@ export async function findSkillDir(dir: string, name: string) {
  * The skills operations for a harness that has its own skill directory. A skill is a relative
  * link to the canonical copy, or a copy when the skill asks for one or linking fails.
  */
-export function createLinkedSkills(getDir: (scope: Scope) => string): Adapter["skills"] {
+export function createLinkedSkills(getDir: (scope: Scope) => string): SkillOperations {
   return {
     directory: getDir,
     async add(scope, skill) {

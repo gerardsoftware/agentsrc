@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lstat, readFile, readdir, symlink } from "node:fs/promises";
+import { chmod, lstat, readFile, readdir, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 
 import { createTempDir, writeFiles } from "#test/support/temp.ts";
@@ -26,4 +26,29 @@ test("writing through a link replaces the linked file and keeps the link", async
   const stats = await lstat(link);
   expect(stats.isSymbolicLink()).toBe(true);
   expect(await readFile(path.join(root, "dotfiles", "config.toml"), "utf-8")).toBe("new\n");
+});
+
+test("writing preserves existing file mode and applies mode option to new files", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+
+  const root = await createTempDir();
+  const created = path.join(root, "settings.json");
+
+  await writeFileAtomic(created, "{}\n", { mode: 0o600 });
+  const createdStat = await stat(created);
+  expect(createdStat.mode % 0o1000).toBe(0o600);
+
+  await writeFileAtomic(created, '{"a":1}\n');
+  const rewrittenStat = await stat(created);
+  expect(rewrittenStat.mode % 0o1000).toBe(0o600);
+
+  const custom = path.join(root, "custom.json");
+  await writeFiles(root, { "custom.json": "{}\n" });
+  await chmod(custom, 0o640);
+
+  await writeFileAtomic(custom, '{"b":2}\n', { mode: 0o600 });
+  const customStat = await stat(custom);
+  expect(customStat.mode % 0o1000).toBe(0o640);
 });

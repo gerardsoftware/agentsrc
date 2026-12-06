@@ -3,7 +3,7 @@ import path from "node:path";
 import { OperationError, UsageError } from "#errors.ts";
 import { describeHarnesses } from "#harness/ids.ts";
 import type { HarnessId } from "#harness/ids.ts";
-import { AllAdapters } from "#harness/registry.ts";
+import { AllSkillAdapters } from "#harness/registry.ts";
 import { listSkillDirs } from "#harness/skill-dirs.ts";
 import { displayPath, displaySource } from "#ledger.ts";
 import {
@@ -572,7 +572,7 @@ function getLocalPaths(scope: Scope, declared: DeclaredSkill[]) {
 /** Paths of skills that the local layer removed, or removed from a harness. */
 function getReleasedPaths(scope: Scope, plan: SkillPlan) {
   const removed = plan.actions.flatMap((action) =>
-    action.kind === "remove" ? getSkillPaths(scope, action.name, AllAdapters) : []
+    action.kind === "remove" ? getSkillPaths(scope, action.name, AllSkillAdapters) : []
   );
 
   const unlinked = [...plan.unlinks].flatMap(([name, adapters]) =>

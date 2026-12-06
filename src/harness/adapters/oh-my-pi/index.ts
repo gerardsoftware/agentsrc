@@ -7,7 +7,7 @@ import { z } from "zod";
 import { OperationError } from "#errors.ts";
 import { createOhMyPiUsage } from "#harness/adapters/oh-my-pi/usage.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
-import type { Adapter, HarnessServer } from "#harness/registry.ts";
+import type { HarnessServer, SkillAdapter } from "#harness/registry.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { assertIgnoredFile } from "#local/git.ts";
 import type { McpServer } from "#mcp/entry.ts";
@@ -23,7 +23,7 @@ import { readText } from "#util/read-text.ts";
 const ServersKey = "mcpServers";
 
 /** oh-my-pi reads `.agents/skills` in a project and `~/.agents/skills` globally, so it needs no links. */
-export const OhMyPi: Adapter = {
+export const OhMyPi: SkillAdapter = {
   detect: (scope) =>
     scope?.kind === "project"
       ? existsSync(path.join(scope.root, ".omp"))

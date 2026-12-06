@@ -135,6 +135,11 @@ credentials before committing a manifest.
 - oh-my-pi supports HTTP and SSE servers and expands references in every field. It cannot express a
   literal `${`, or an `env` or `headers` value that starts with `!`, which it would run as a
   command.
+- T3 Code (`t3code`) is an opt-in, MCP-only target that currently requires global scope (`-g`). It
+  supports stdio commands, pinned npm packages, and HTTP remote servers, but not SSE or literal
+  `${`. Server names must start with a lowercase letter, use lowercase letters, digits, hyphens, or
+  underscores, be at most 48 characters, and avoid the reserved names `t3-code` and
+  `t3-code-direct`.
 
 Use `arc mcp list` to inspect compatibility. Installation rejects entries a selected agent cannot
 express.
@@ -196,6 +201,7 @@ entry's `agents` field to select agents that can express the server.
 | Antigravity | `.agents/mcp_config.json`                                  | `~/.gemini/config/mcp_config.json`, shared by the Antigravity app, IDE, and CLI. |
 | Pi          | `.pi/mcp.json`                                             | `$PI_CODING_AGENT_DIR/mcp.json`, or `~/.pi/agent/mcp.json`.                      |
 | oh-my-pi    | `.omp/mcp.json`                                            | The active profile's agent directory, such as `~/.omp/agent/mcp.json`.           |
+| T3 Code     | Unsupported (use `-g`).                                    | `$T3_HOME/userdata/settings.json`, or `~/.t3/userdata/settings.json`.            |
 
 Claude Code global configuration respects `CLAUDE_CONFIG_DIR` when set. For servers in the local
 manifest, see [local configuration](configuration.md#private-files).
