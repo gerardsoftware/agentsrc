@@ -265,10 +265,11 @@ async function runRemove(workspace: Workspace, names: string[]) {
     return;
   }
 
+  // Plan before editing the manifest so scope or local-harness refusals leave it intact.
+  const preflight = await planServers(candidate, { force: false, resolve: false, update: "none" });
+
   if (workspace.scope.local) {
-    // The harness changes are checked before the manifest changes, so a refusal leaves it intact.
-    const plan = await planServers(candidate, { force: false, resolve: false, update: "none" });
-    await prepareAdapters(candidate, plan.actions);
+    await prepareAdapters(candidate, preflight.actions);
   }
 
   for (const name of names) {
@@ -364,6 +365,7 @@ async function install(
     }
 
     reportServerChanges(removed?.workspace ?? workspace, plan, applied, removed?.names);
+    await releaseStaleClaims(workspace, plan.staleClaims);
     await saveLock(workspace, { ...workspace.lock, mcp: plan.locked });
   };
 
@@ -433,9 +435,17 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
     reportServerChanges(workspace, plan, applied);
   }
 
+  await releaseStaleClaims(workspace, plan.staleClaims);
   await saveLock(workspace, { ...workspace.lock, mcp });
 
   return released;
+}
+
+async function releaseStaleClaims(workspace: Workspace, claims: Plan["staleClaims"]) {
+  for (const claim of claims) {
+    // oxlint-disable-next-line no-await-in-loop
+    await claim.adapter.mcp.release?.(workspace.scope, claim.name);
+  }
 }
 
 /**
@@ -462,12 +472,25 @@ async function prepareAdapters(workspace: Workspace, actions: Action[]) {
 function keepApplied(workspace: Workspace, plan: Plan, applied: Action[]) {
   const mcp = { ...workspace.lock.mcp };
 
+  const appliedLegacy = new Set(
+    applied.flatMap((action) =>
+      action.kind === "add" && action.adapter.mcp.isManaged === undefined
+        ? [action.server.name]
+        : []
+    )
+  );
+
   for (const action of applied) {
     const name = action.kind === "add" ? action.server.name : undefined;
     const pin = name === undefined ? undefined : plan.locked[name];
 
     if (name !== undefined && pin !== undefined) {
-      mcp[name] = pin;
+      const previous = workspace.lock.mcp[name];
+
+      const ownedByLegacy =
+        appliedLegacy.has(name) || (previous !== undefined && previous.owned !== false);
+
+      mcp[name] = ownedByLegacy ? pin : { ...pin, owned: false };
     }
   }
 

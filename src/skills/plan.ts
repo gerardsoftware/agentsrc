@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { OperationError } from "#errors.ts";
-import { AllAdapters, selectAdapters } from "#harness/registry.ts";
-import type { Adapter } from "#harness/registry.ts";
+import { AllSkillAdapters, selectSkillAdapters } from "#harness/registry.ts";
+import type { SkillAdapter } from "#harness/registry.ts";
 import { isOwnedSkill } from "#harness/skill-dirs.ts";
 import { readsCanonicalSkills } from "#harness/universal.ts";
 import { findForeignExclusions } from "#local/git.ts";
@@ -41,9 +41,9 @@ export interface DeclaredSkill {
   /** The skill's name in the source. It differs from `name` when the key renames the skill. */
   sourceName: string;
   /** The harnesses to install into in this run. */
-  targets: Adapter[];
+  targets: SkillAdapter[];
   /** The harnesses that the manifest selects, before `--agent` limits the run. */
-  declaredTargets: Adapter[];
+  declaredTargets: SkillAdapter[];
 }
 
 /** How the installed copy of a skill compares with its lock entry. */
@@ -68,9 +68,9 @@ export type SkillAction =
   | {
       kind: "remove";
       name: string;
-      holders: Adapter[];
+      holders: SkillAdapter[];
       /** The holders a person reads the skill in: every own copy, and a shared one when targeted. */
-      agents: Adapter[];
+      agents: SkillAdapter[];
       source?: string;
     };
 
@@ -78,11 +78,11 @@ export interface SkillPlan {
   actions: SkillAction[];
   force: boolean;
   /** Per skill: harnesses to make the skill available in. */
-  links: Map<string, Adapter[]>;
+  links: Map<string, SkillAdapter[]>;
   /** Per skill: the harnesses in `links` whose copy or link is missing or differs from the lock. */
-  repairs: Map<string, Adapter[]>;
+  repairs: Map<string, SkillAdapter[]>;
   /** Per skill: harnesses that are no longer targets but still have the managed skill. */
-  unlinks: Map<string, Adapter[]>;
+  unlinks: Map<string, SkillAdapter[]>;
   lock: SkillsLock;
   /** Why a frozen run must fail. Empty when the manifest and the locks agree. */
   problems: string[];
@@ -104,7 +104,7 @@ export function declareSkills(workspace: Workspace): DeclaredSkill[] {
 
       return {
         declaredIn: declared.declaredIn,
-        declaredTargets: selectAdapters({
+        declaredTargets: selectSkillAdapters({
           entry: entry.agents,
           flag: undefined,
           manifest: manifest.agents,
@@ -116,7 +116,7 @@ export function declareSkills(workspace: Workspace): DeclaredSkill[] {
           entry.skill ??
           parseSource(entry.source, { cwd: workspace.scope.root }).skillFilter ??
           name,
-        targets: selectAdapters({
+        targets: selectSkillAdapters({
           entry: entry.agents,
           flag: flags.agents,
           manifest: manifest.agents,
@@ -195,7 +195,7 @@ export async function planSkills(
 
   for (const name of removed) {
     // oxlint-disable-next-line no-await-in-loop
-    const holders = await ownedHolders(scope, name, AllAdapters);
+    const holders = await ownedHolders(scope, name, AllSkillAdapters);
 
     // A universal harness holds every skill in `.agents/skills`, targeted or not.
     const agents = holders.filter(
@@ -297,7 +297,7 @@ export async function getSkillState(scope: Scope, lock: SkillsLock, skill: Decla
 }
 
 /** The canonical copy of a skill, then its copy or link in each harness with its own directory. */
-export function getSkillPaths(scope: Scope, name: string, adapters: Adapter[]) {
+export function getSkillPaths(scope: Scope, name: string, adapters: SkillAdapter[]) {
   const linked = adapters.filter((adapter) => !readsCanonicalSkills(adapter, scope));
   const dirs = new Set(linked.map((adapter) => path.join(adapter.skills.directory(scope), name)));
 
@@ -496,7 +496,7 @@ async function planLinks(scope: Scope, lock: SkillsLock, actions: SkillAction[],
 async function planUnlinks(workspace: Workspace, managed: DeclaredSkill[]) {
   const flag = workspace.flags.agents;
 
-  const candidates = AllAdapters.filter(
+  const candidates = AllSkillAdapters.filter(
     (adapter) =>
       !readsCanonicalSkills(adapter, workspace.scope) &&
       (flag === undefined || flag.includes(adapter.id))
@@ -517,7 +517,7 @@ async function planUnlinks(workspace: Workspace, managed: DeclaredSkill[]) {
   return new Map(pairs.flat());
 }
 
-async function ownedHolders(scope: Scope, name: string, adapters: Adapter[]) {
+async function ownedHolders(scope: Scope, name: string, adapters: SkillAdapter[]) {
   const owned = await Promise.all(
     adapters.map(async (adapter) => {
       const found = await adapter.skills.find(scope, name);
@@ -540,7 +540,7 @@ async function ownedHolders(scope: Scope, name: string, adapters: Adapter[]) {
 }
 
 function getManifestTargets(workspace: Workspace) {
-  return selectAdapters({
+  return selectSkillAdapters({
     entry: undefined,
     flag: workspace.flags.agents,
     manifest: workspace.manifest.agents,

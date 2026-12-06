@@ -3,7 +3,8 @@ import path from "node:path";
 
 import { UsageError } from "#errors.ts";
 import type { HarnessId } from "#harness/ids.ts";
-import { describeHarnesses, HarnessIds } from "#harness/ids.ts";
+import { describeHarnesses } from "#harness/ids.ts";
+import { AllAdapters } from "#harness/registry.ts";
 import { discoverImports } from "#init/discover.ts";
 import type { ImportCandidate } from "#init/discover.ts";
 import { displayPath } from "#ledger.ts";
@@ -92,9 +93,11 @@ async function chooseHarnesses(detected: HarnessId[], interactive: boolean) {
     return detected;
   }
 
+  const defaults = AllAdapters.flatMap((adapter) => (adapter.optIn ? [] : [adapter.id]));
+
   return await Ui.select(
     "Which harnesses should this manifest target?",
-    detected.length > 0 ? detected : [...HarnessIds],
+    detected.length > 0 ? detected : defaults,
     false
   );
 }

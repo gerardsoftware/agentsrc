@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { OperationError, UsageError } from "#errors.ts";
-import { AllAdapters } from "#harness/registry.ts";
+import { AllAdapters, AllSkillAdapters, hasSkills } from "#harness/registry.ts";
 import { listSkillDirs } from "#harness/skill-dirs.ts";
 import { readsCanonicalSkills } from "#harness/universal.ts";
 import { resolveIfPresent } from "#local/git.ts";
@@ -20,7 +20,7 @@ async function resolvePrivateDirs(scope: Scope, excluded: ExcludedNames | undefi
 
   const bases = [
     skillsDir(scope),
-    ...AllAdapters.flatMap((adapter) =>
+    ...AllSkillAdapters.flatMap((adapter) =>
       readsCanonicalSkills(adapter, scope) ? [] : [adapter.skills.directory(scope)]
     ),
   ];
@@ -51,9 +51,11 @@ export interface ExcludedNames {
  * the local manifest are `excluded`, so that a shared import never publishes them.
  */
 export async function discoverImports(scope: Scope, excluded?: ExcludedNames) {
-  const agents = AllAdapters.filter((adapter) => adapter.detect(scope)).map(
-    (adapter) => adapter.id
-  );
+  const discoverable = AllAdapters.filter((adapter) => !adapter.optIn);
+
+  const agents = discoverable
+    .filter((adapter) => adapter.detect(scope))
+    .map((adapter) => adapter.id);
 
   const lock = await readSkillsLock(scope);
   const canonical = await listSkillDirs(skillsDir(scope));
@@ -86,8 +88,8 @@ export async function discoverImports(scope: Scope, excluded?: ExcludedNames) {
 
   const mcp: ImportCandidate<McpEntry>[] = [];
 
-  for (const adapter of AllAdapters) {
-    if (!readsCanonicalSkills(adapter, scope)) {
+  for (const adapter of discoverable) {
+    if (hasSkills(adapter) && !readsCanonicalSkills(adapter, scope)) {
       // oxlint-disable-next-line no-await-in-loop
       const installed = await adapter.skills.list(scope);
 

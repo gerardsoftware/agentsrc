@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { OperationError } from "#errors.ts";
 import { describeHarnesses } from "#harness/ids.ts";
-import type { Adapter } from "#harness/registry.ts";
+import type { SkillAdapter } from "#harness/registry.ts";
 import { displaySource } from "#ledger.ts";
 import type { Change } from "#ledger.ts";
 import { collectSkillFiles, isInside } from "#lock/hash.ts";
@@ -117,7 +117,12 @@ async function removeSkill(
   removeLockedSkill(lock, name);
 }
 
-async function linkSkill(scope: Scope, skill: DeclaredSkill, adapters: Adapter[], force: boolean) {
+async function linkSkill(
+  scope: Scope,
+  skill: DeclaredSkill,
+  adapters: SkillAdapter[],
+  force: boolean
+) {
   const canonical = {
     copy: skill.entry.copy === true,
     force,
