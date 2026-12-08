@@ -1,10 +1,29 @@
-import { mkdtemp, mkdir, readFile, readdir, readlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-/** Creates an empty directory that the operating system cleans up later. */
+const TempDirs = new Set<string>();
+
+/** Removes every temporary directory tracked by `trackTempDir` and `createTempDir`. */
+export async function removeTempDirs() {
+  const dirs = [...TempDirs];
+  TempDirs.clear();
+  await Promise.all(dirs.map((dir) => rm(dir, { force: true, recursive: true })));
+}
+
+/** Registers a temporary directory for removal by the `bun test` preload hook. */
+export function trackTempDir(dir: string) {
+  TempDirs.add(dir);
+
+  return dir;
+}
+
+/**
+ * Creates an empty directory that the `bun test` preload hook removes when tests finish.
+ * Standalone scripts must remove directories they create themselves.
+ */
 export async function createTempDir() {
-  return await mkdtemp(path.join(tmpdir(), "agentsrc-"));
+  return trackTempDir(await mkdtemp(path.join(tmpdir(), "agentsrc-")));
 }
 
 /** Writes files under `root`. Keys are paths relative to `root`. */
