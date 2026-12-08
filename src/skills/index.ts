@@ -691,7 +691,7 @@ async function selectSkillReplacements(workspace: Workspace, names: string[]) {
     return [];
   }
 
-  return await Ui.select("Which existing skills do you want to replace?", names, false);
+  return await Ui.select("Which existing skills do you want to replace?", names.toSorted(), false);
 }
 
 async function selectSkills(found: DiscoveredSkill[], requested: string[] | undefined) {
