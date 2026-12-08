@@ -3,9 +3,11 @@ import { lstat, readlink, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { addSkills } from "#skills/index.ts";
 import { git } from "#test/conformance/source-fixture.ts";
 import { buildCli, createSandbox } from "#test/support/cli.ts";
 import { readFileText, snapshotFiles, writeFiles } from "#test/support/temp.ts";
+import { loadWorkspace } from "#workspace.ts";
 
 beforeAll(buildCli);
 
@@ -118,6 +120,83 @@ test("adding several skills then removing them keeps every manifest edit", async
   expect(JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock")).skills).toEqual([]);
   await expect(lstat(path.join(sandbox.project, ".agents/skills/alpha"))).rejects.toThrow();
   await expect(lstat(path.join(sandbox.project, ".agents/skills/beta"))).rejects.toThrow();
+});
+
+test("adding several skills skips an existing manifest entry and installs the rest", async () => {
+  const sandbox = await createProject();
+  await writeFiles(sandbox.project, { "old-alpha/SKILL.md": Alpha });
+  const added = await sandbox.agents(["skills", "add", "./old-alpha"]);
+  expect(added.code).toBe(0);
+  const manifest = await readFileText(sandbox.project, ".agents/agents.toml");
+  const lock = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
+  const edited = `${Alpha}Local edit\n`;
+  await writeFiles(sandbox.project, { ".agents/skills/alpha/SKILL.md": edited });
+  await rm(path.join(sandbox.project, "old-alpha"), { recursive: true });
+
+  const batch = await sandbox.agents(["skills", "add", "./vendor", "--skill", "*"]);
+  expect(batch).toMatchObject({ code: 0, stderr: expect.stringContaining("Skipped alpha") });
+  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toContain(manifest.trimEnd());
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(edited);
+  expect(await readFileText(sandbox.project, ".agents/skills/beta/SKILL.md")).toBe(Beta);
+  const nextLock = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
+  expect(nextLock.skills.alpha).toEqual(lock.skills.alpha);
+});
+
+test("adding from a stale workspace preserves a skill added by another run", async () => {
+  const sandbox = await createProject();
+
+  const workspace = await loadWorkspace(
+    { agents: undefined, dryRun: false, frozen: false, global: false, yes: true },
+    sandbox.project
+  );
+
+  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  expect(added.code).toBe(0);
+
+  await addSkills(workspace, path.join(sandbox.project, "vendor"), {
+    copy: false,
+    force: false,
+    list: false,
+    rename: undefined,
+    skills: ["*"],
+  });
+
+  const lock = JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock"));
+  expect(lock.skills).toEqual(["alpha", "beta"]);
+});
+
+test("adding skips source validation for a skill kept in the manifest", async () => {
+  const sandbox = await createProject();
+  await writeFiles(sandbox.project, {
+    ".agents/agents.toml":
+      'agents = ["codex"]\n[skills]\nalpha = { source = "../vendor", path = "../missing" }\n',
+  });
+
+  const batch = await sandbox.agents(["skills", "add", "./vendor", "--skill", "*", "--yes"]);
+  expect(batch).toMatchObject({ code: 0, stderr: expect.stringContaining("Skipped alpha") });
+  expect(await readFileText(sandbox.project, ".agents/skills/beta/SKILL.md")).toBe(Beta);
+  const lock = JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock"));
+  expect(lock.skills).toEqual(["beta"]);
+});
+
+test("adding only existing skills is a no-op unless forced", async () => {
+  const sandbox = await createProject();
+  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  expect(added.code).toBe(0);
+  const replacement = `${Alpha}Replacement\n`;
+  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": replacement });
+  const before = await snapshotFiles(sandbox.project);
+  const args = ["skills", "add", "./vendor", "--skill", "alpha"];
+
+  const repeated = await sandbox.agents(args);
+  expect(repeated).toMatchObject({ code: 0, stderr: expect.stringContaining("Skipped alpha") });
+  const preview = await sandbox.agents([...args, "--dry-run"]);
+  expect(preview).toMatchObject({ code: 0, stderr: expect.stringContaining("Dry run") });
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
+
+  const forced = await sandbox.agents([...args, "--force"]);
+  expect(forced.code).toBe(0);
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(replacement);
 });
 
 test("modified skills fail frozen install, normal install restores, and update refreshes the source", async () => {
@@ -382,18 +461,13 @@ test("failed skill additions and multi-entry duplicate errors leave the manifest
   expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(before);
   await rm(path.join(sandbox.project, ".agents/skills/foo"), { recursive: true });
   await writeFiles(sandbox.project, {
-    "source/bar/SKILL.md": Skill.replaceAll("foo", "bar"),
-    ".agents/agents.toml": 'agents = ["codex"]\n[skills]\nfoo = false\n',
-  });
-  // A repository root containing SKILL.md discovers only that skill; use separate children.
-  await writeFiles(sandbox.project, {
     "many/bar/SKILL.md": Skill.replaceAll("foo", "bar"),
     "many/foo/SKILL.md": Skill,
+    "many/foo-uppercase/SKILL.md": Skill.replace("name: foo", "name: Foo"),
   });
-  const own = await readFileText(sandbox.project, ".agents/agents.toml");
   const duplicate = await sandbox.agents(["skills", "add", "./many", "--skill", "*"]);
-  expect(duplicate.code).toBe(2);
-  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(own);
+  expect(duplicate).toMatchObject({ code: 2, stderr: expect.stringContaining("skills.foo") });
+  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(before);
 });
 
 test("force adopts an untracked skill without changing foreign non-target copies or other lock entries", async () => {

@@ -32,20 +32,48 @@ export async function prepareManifestEntries(
   file: string,
   table: EntryTable,
   entries: { name: string; entry: SkillEntry | McpEntry }[],
-  options: { force: boolean }
+  options: { force: boolean; selectReplacements?: (conflicts: string[]) => Promise<string[]> }
 ) {
   const original = await readText(file);
   let text = original ?? "";
   const names = new Set<string>();
 
-  for (const { name, entry } of entries) {
-    if (names.has(name) || (hasEntry(text, file, table, name) && !options.force)) {
-      throw new UsageError(
-        `${file} already has the entry ${table}.${name}. Use --force to replace it.`
-      );
+  for (const { name } of entries) {
+    if (names.has(name)) {
+      throw new UsageError(`Multiple selected entries use the name ${table}.${name}.`);
     }
 
     names.add(name);
+  }
+
+  const existing = parseToml(text, file)[table];
+
+  const conflicts =
+    !options.force && isTable(existing)
+      ? [...names].filter((name) => Object.hasOwn(existing, name))
+      : [];
+
+  const [first] = conflicts;
+  let approved: string[] = [];
+
+  if (first !== undefined) {
+    if (options.selectReplacements === undefined) {
+      throw new UsageError(
+        `${file} already has the entry ${table}.${first}. Use --force to replace it.`
+      );
+    }
+
+    approved = await options.selectReplacements(conflicts);
+  }
+
+  const replaced = new Set(approved);
+  const skipped = new Set(conflicts.filter((name) => !replaced.has(name)));
+
+  for (const { name, entry } of entries) {
+    if (skipped.has(name)) {
+      continue;
+    }
+
     text = setTomlValue(text, [table, name], toTomlValue(table, entry), {
       sectionDepth: SectionDepth[table],
     });
@@ -53,7 +81,7 @@ export async function prepareManifestEntries(
 
   parseManifest(text, { kind: "file", path: file });
 
-  return { file, original, text };
+  return { file, original, replaced, skipped, text };
 }
 
 export type ManifestChange = Awaited<ReturnType<typeof prepareManifestEntries>>;
