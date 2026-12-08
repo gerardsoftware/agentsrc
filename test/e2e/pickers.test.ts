@@ -29,6 +29,47 @@ const Manifest = [
   "",
 ].join("\n");
 
+test.skipIf(process.platform === "win32").each([
+  {
+    mode: "replaces the checked skill",
+    flags: [],
+    answers: [
+      ["◻ alpha", " "],
+      ["◼ alpha", Enter],
+    ],
+    alpha: "New alpha",
+  },
+  {
+    mode: "skips unchecked skills",
+    flags: [],
+    answers: [["Which existing skills do you want to replace?", Enter]],
+    alpha: "Alpha",
+  },
+  { mode: "skips the prompt under --yes", flags: ["--yes"], answers: [], alpha: "Alpha" },
+] as const)("skills add $mode and installs new skills", async ({ flags, answers, alpha }) => {
+  const sandbox = await createProject();
+  await writeFiles(sandbox.project, {
+    "replacement/skills/alpha/SKILL.md":
+      "---\nname: alpha\ndescription: Test alpha\n---\nNew alpha\n",
+    "replacement/beta/SKILL.md": "---\nname: beta\ndescription: Test beta\n---\nNew beta\n",
+    "replacement/gamma/SKILL.md": "---\nname: gamma\ndescription: Test gamma\n---\nGamma\n",
+  });
+
+  const result = await drive(
+    sandbox,
+    ["skills", "add", "./replacement", "--skill", "*", ...flags],
+    answers
+  );
+
+  expect(result.code, result.output).toBe(0);
+  const installed = await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md");
+  expect(installed, result.output).toEndWith(`\n${alpha}\n`);
+  expect(await readFileText(sandbox.project, ".agents/skills/beta/SKILL.md")).toEndWith("\nBeta\n");
+  expect(await readFileText(sandbox.project, ".agents/skills/gamma/SKILL.md")).toEndWith(
+    "\nGamma\n"
+  );
+});
+
 TerminalTest("skills remove -i removes only the checked skill after confirmation", async () => {
   const sandbox = await createProject();
 

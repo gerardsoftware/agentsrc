@@ -93,10 +93,14 @@ export interface SkillPlan {
 }
 
 /** The skills the resolved manifest declares, with their sources parsed and their harnesses chosen. */
-export function declareSkills(workspace: Workspace): DeclaredSkill[] {
+export function declareSkills(
+  workspace: Workspace,
+  skipped?: ReadonlySet<string>
+): DeclaredSkill[] {
   const { flags, manifest } = workspace;
 
   return Object.entries(manifest.skills)
+    .filter(([name]) => !skipped?.has(name))
     .toSorted(([left], [right]) => left.localeCompare(right))
     .map(([name, declared]) => {
       assertSkillName(name, "The skill name");
@@ -132,7 +136,7 @@ export function declareSkills(workspace: Workspace): DeclaredSkill[] {
 export async function planSkills(
   workspace: Workspace,
   declared: DeclaredSkill[],
-  options: { force: boolean; refresh: Set<string> }
+  options: { force: boolean; refresh: Set<string>; skipped?: ReadonlySet<string> }
 ): Promise<SkillPlan> {
   assertOwnNames(workspace, "skills");
   const { scope } = workspace;
@@ -188,7 +192,10 @@ export async function planSkills(
     return action;
   });
 
-  const removed = [...managed].filter((name) => !declaredNames.has(name)).toSorted();
+  const removed = [...managed]
+    .filter((name) => !declaredNames.has(name) && !options.skipped?.has(name))
+    .toSorted();
+
   problems.push(...removed.map((name) => `${name} is in agents.lock but not in the manifest.`));
 
   const targets = getManifestTargets(workspace);

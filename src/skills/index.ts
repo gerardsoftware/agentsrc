@@ -13,6 +13,7 @@ import {
   excludeLocalPaths,
   releaseLocalPaths,
 } from "#local/git.ts";
+import { createAgentsLock, readAgentsLock } from "#lock/agents-lock.ts";
 import { writeSkillsLock } from "#lock/skills-lock.ts";
 import {
   commitManifestChange,
@@ -145,15 +146,43 @@ export async function addSkills(
 
     // The manifest is read, planned, written and installed while no other run changes the layer.
     await withLocalState(workspace, async () => {
-      const change = await prepareManifestEntries(
-        workspace.manifestFile,
-        "skills",
-        entries,
-        options
-      );
+      const change = await prepareManifestEntries(workspace.manifestFile, "skills", entries, {
+        force: options.force,
+        selectReplacements: (names) => selectSkillReplacements(workspace, names),
+      });
 
-      const updated = withDeclaredEntries(workspace, entries);
-      await runInstall(updated, { cache, force: options.force, refresh: new Set(), change });
+      const pending = entries.filter(({ name }) => !change.skipped.has(name));
+
+      if (change.skipped.size > 0) {
+        const skipped = [...change.skipped].map((name) => Ui.code(name)).join(", ");
+        Ui.warn(
+          `Skipped ${skipped} (already in the manifest). Use ${Ui.code("--force")} to replace existing entries.`
+        );
+      }
+
+      if (pending.length === 0) {
+        Ui.trackChanges(workspace.flags.dryRun);
+
+        return;
+      }
+
+      const current = await reloadWorkspace(workspace);
+      const lock = await readAgentsLock(current.scope);
+
+      if ((await readText(change.file)) !== change.original) {
+        throw new OperationError(
+          `${change.file} changed during skills add. Run the command again.`
+        );
+      }
+
+      const refreshed = {
+        ...current,
+        hasLock: lock !== undefined,
+        lock: lock ?? createAgentsLock(),
+      };
+
+      const updated = withDeclaredEntries(refreshed, pending);
+      await runInstall(updated, { cache, force: options.force, refresh: change.replaced, change });
     });
   } finally {
     await cache.dispose();
@@ -371,8 +400,9 @@ interface InstallOptions {
 async function runInstall(workspace: Workspace, options: InstallOptions) {
   const { flags } = workspace;
   Ui.trackChanges(flags.dryRun);
-  const declared = declareSkills(workspace);
-  const plan = await planSkills(workspace, declared, options);
+  const skipped = options.change?.skipped ?? new Set<string>();
+  const declared = declareSkills(workspace, skipped);
+  const plan = await planSkills(workspace, declared, { ...options, skipped });
   Ui.describeInventory(
     "skill",
     declared.map((skill) => skill.name)
@@ -448,7 +478,10 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
         await releaseLocalPaths(workspace.scope, getReleasedPaths(workspace.scope, plan));
       }
 
-      const names = declared.map((skill) => skill.name);
+      const names = [
+        ...declared.map((skill) => skill.name),
+        ...workspace.lock.skills.filter((name) => skipped.has(name)),
+      ].toSorted((left, right) => left.localeCompare(right));
 
       if (plan.lock.exists || Object.keys(plan.lock.skills).length > 0) {
         await writeSkillsLock(plan.lock);
@@ -651,6 +684,14 @@ function frozenError(problems: string[]) {
       ...problems.map((problem) => `  ${problem}`),
     ].join("\n")
   );
+}
+
+async function selectSkillReplacements(workspace: Workspace, names: string[]) {
+  if (workspace.flags.yes || workspace.flags.dryRun || !Ui.isInteractive()) {
+    return [];
+  }
+
+  return await Ui.select("Which existing skills do you want to replace?", names.toSorted(), false);
 }
 
 async function selectSkills(found: DiscoveredSkill[], requested: string[] | undefined) {
