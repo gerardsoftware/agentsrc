@@ -424,7 +424,7 @@ async function planCleanup(
       const managed = await adapter.mcp.listManaged(workspace.scope);
 
       for (const name of managed) {
-        if (present.has(name)) {
+        if (present.has(name) || isPeerServer(workspace, name)) {
           continue;
         }
 
@@ -497,12 +497,17 @@ async function findUntracked(workspace: Workspace, acting: Adapter[]): Promise<S
 
 async function isAdapterManaged(workspace: Workspace, adapter: Adapter, name: string) {
   if (adapter.mcp.isManaged !== undefined) {
-    return await adapter.mcp.isManaged(workspace.scope, name);
+    return !isPeerServer(workspace, name) && (await adapter.mcp.isManaged(workspace.scope, name));
   }
 
   const pin = workspace.lock.mcp[name];
 
   return pin !== undefined && pin.owned !== false;
+}
+
+/** Adapters with their own ownership store need the layer's lock to identify a pending handoff. */
+function isPeerServer(workspace: Workspace, name: string) {
+  return workspace.peer?.mcp.has(name) === true && workspace.lock.mcp[name] === undefined;
 }
 
 function describeEntry(entry: McpEntry) {

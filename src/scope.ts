@@ -3,16 +3,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 /** Where a command reads and writes: one project, or the user's home. */
-export interface Scope {
-  kind: "project" | "global";
-  /** The project root, or the home directory in global scope. */
-  root: string;
-  /**
-   * Set for the private layer of a project checkout. Its manifest and locks are separate files that
-   * Git must not publish. `repository` is the top level of the Git work tree that holds the project.
-   */
-  local?: { repository: string };
-}
+export type Scope =
+  | { kind: "project"; root: string; local?: { repository: string } }
+  | { kind: "global"; root: string; local?: true };
 
 const AgentsDir = ".agents";
 const ManifestName = "agents.toml";
@@ -37,7 +30,7 @@ export function agentsLockPath(scope: Scope) {
   return scope.local ? localLockPath(scope.root) : path.join(scope.root, AgentsDir, "agents.lock");
 }
 
-/** The private manifest of the project checkout at `root`. */
+/** The private manifest in the project or home directory. */
 export function localManifestPath(root: string) {
   return path.join(root, AgentsDir, LocalManifestName);
 }

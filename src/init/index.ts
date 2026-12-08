@@ -35,7 +35,7 @@ export async function initialize(options: InitOptions, cwd = process.cwd()) {
     throw new UsageError(`${displayPath(file)} already exists.`);
   }
 
-  const peer = scope.kind === "project" ? await readLocalPeer(scope.root) : undefined;
+  const peer = await readLocalPeer(scope.root);
   const found = await discoverImports(scope, peer);
   Ui.info(`Detected agents: ${describeHarnesses(found.agents) || "None"}`);
 

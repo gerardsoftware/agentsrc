@@ -17,7 +17,7 @@ export const ListCommand = defineCommand(
   "list",
   {
     aliases: ["ls"],
-    description: "List MCP servers and their status. A project also lists its local manifest.",
+    description: "List MCP servers and their status. Includes the local manifest.",
   },
   (command) =>
     command

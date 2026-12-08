@@ -1,24 +1,20 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
-  link,
   lstat,
   mkdir,
   mkdtemp,
   readdir,
   readlink,
   realpath,
-  rename,
   rm,
   stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { z } from "zod";
@@ -26,10 +22,11 @@ import { z } from "zod";
 import { OperationError } from "#errors.ts";
 import type { Scope } from "#scope.ts";
 import { writeFileAtomic } from "#util/atomic-write.ts";
+import { withFileLock } from "#util/file-lock.ts";
 import { readText } from "#util/read-text.ts";
 
 /**
- * The local layer keeps its files out of Git. Paths that agentsrc creates are listed one by one in
+ * A project's local layer keeps its files out of Git. Paths it creates are listed one by one in
  * the repository's `info/exclude`, which Git never shares. Harness config files that also hold
  * shared entries are never excluded by agentsrc: the user must already ignore them.
  *
@@ -449,8 +446,8 @@ export function isOutside(relative: string) {
 }
 
 function requireRepository(scope: Scope) {
-  if (scope.local === undefined) {
-    throw new OperationError("Only the local layer keeps its files out of Git.");
+  if (scope.kind !== "project" || scope.local === undefined) {
+    throw new OperationError("Only a project's local layer uses Git exclusions.");
   }
 
   return scope.local.repository;
@@ -779,162 +776,11 @@ async function readOwners(repository: string) {
   };
 }
 
-/** The registry locks that the current async flow holds, so a nested step does not wait for itself. */
-const HeldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
-
-/** How long a run waits for another one before it gives up. */
-const LockTimeout = 120_000;
-
-/** A lock file whose holder never wrote its details is stale after this long. */
-const BlankLockAge = 10_000;
-
-const LockSchema = z.object({ host: z.string(), pid: z.number(), token: z.string() });
-
-/**
- * Runs `step` while holding the registry lock of the repository. The lock is a file in the common
- * Git directory that only one run can create. A lock whose process on this host is gone is broken.
- */
+/** Runs `step` under the registry lock shared by all worktrees of the repository. */
 async function withRepositoryLock<Result>(repository: string, step: () => Promise<Result>) {
   const { lock } = await getFiles(repository);
-  const held = HeldLocks.getStore() ?? new Set<string>();
 
-  if (held.has(lock)) {
-    return await step();
-  }
-
-  const token = await acquireLock(lock);
-
-  try {
-    return await HeldLocks.run(new Set([...held, lock]), step);
-  } finally {
-    await releaseLock(lock, token);
-  }
-}
-
-async function acquireLock(file: string) {
-  await mkdir(path.dirname(file), { recursive: true });
-  const token = randomUUID();
-  const content = JSON.stringify({ host: hostname(), pid: process.pid, token });
-  const deadline = Date.now() + LockTimeout;
-
-  for (let delay = 10; ; delay = Math.min(delay * 2, 250)) {
-    try {
-      // oxlint-disable-next-line no-await-in-loop
-      await writeFile(file, content, { flag: "wx" });
-
-      return token;
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
-        throw error;
-      }
-    }
-
-    // oxlint-disable-next-line no-await-in-loop
-    if (await breakStaleLock(file)) {
-      continue;
-    }
-
-    if (Date.now() > deadline) {
-      throw new OperationError(
-        `Another agentsrc run holds ${file}. Wait for it to finish. If no agentsrc run is active, delete the file.`
-      );
-    }
-
-    // oxlint-disable-next-line no-await-in-loop
-    await sleep(delay);
-  }
-}
-
-/** Removes the lock when its holder is gone. True when the caller can try again at once. */
-async function breakStaleLock(file: string) {
-  const text = await readText(file);
-
-  if (text === undefined) {
-    return true;
-  }
-
-  if (!(await isStaleLock(file, text))) {
-    return false;
-  }
-
-  // Only one waiter can move the file away. It checks that it moved the lock it judged stale.
-  const moved = `${file}.${randomUUID()}.stale`;
-
-  try {
-    await rename(file, moved);
-  } catch {
-    // Another waiter moved it first.
-    return true;
-  }
-
-  const movedText = await readText(moved);
-
-  if (movedText !== text) {
-    // A new holder took the lock in the meantime. Put its lock back unless a newer one exists.
-    await link(moved, file).catch(() => {
-      // A newer lock exists. The moved one is lost either way.
-    });
-  }
-
-  await removeIfPresent(moved);
-
-  return true;
-}
-
-async function isStaleLock(file: string, text: string) {
-  const holder = parseLock(text);
-
-  if (holder === undefined) {
-    // The holder may not have written its details yet.
-    const age = await getAge(file);
-
-    return age !== undefined && age > BlankLockAge;
-  }
-
-  const { host, pid } = holder;
-
-  return host === hostname() && !isRunning(pid);
-}
-
-function isRunning(pid: number) {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to another user.
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
-}
-
-async function releaseLock(file: string, token: string) {
-  const text = await readText(file);
-
-  if (text !== undefined && parseLock(text)?.token === token) {
-    await removeIfPresent(file);
-  }
-}
-
-/** The holder that a lock file names, or nothing when the file holds no complete record. */
-function parseLock(text: string) {
-  try {
-    const parsed = LockSchema.safeParse(JSON.parse(text));
-
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    // A holder that has not finished writing leaves no valid JSON yet.
-  }
-}
-
-/** Milliseconds since `file` last changed, or nothing when it is gone. */
-async function getAge(file: string) {
-  try {
-    const stats = await stat(file);
-
-    return Date.now() - stats.mtimeMs;
-  } catch {
-    // Released in the meantime.
-  }
+  return await withFileLock(lock, step);
 }
 
 async function getFiles(repository: string) {

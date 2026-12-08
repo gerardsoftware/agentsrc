@@ -40,7 +40,7 @@ export const InstallCommand = defineCommand(
         if (args.spec === undefined) {
           if (flags.local === true) {
             throw new UsageError(
-              "--local needs a server. Without one, install applies both manifests of the project."
+              "--local needs a server. Without one, install applies both manifests in the selected scope."
             );
           }
 

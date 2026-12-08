@@ -52,7 +52,7 @@ export const OhMyPi: SkillAdapter = {
 
     // The project config may hold shared servers too, so a local server needs it ignored already.
     async prepare(scope) {
-      if (scope.local) {
+      if (scope.kind === "project" && scope.local) {
         await assertIgnoredFile(scope, configFile(scope), "oh-my-pi");
       }
     },
