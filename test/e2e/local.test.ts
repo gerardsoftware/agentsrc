@@ -255,11 +255,9 @@ test("a local skill cannot write into a path that Git tracks or that a link redi
   await expect(lstat(path.join(elsewhere, "skills"))).rejects.toThrow();
 });
 
-test("--local is rejected with --global and without a source", async () => {
+test("--local is rejected without a source", async () => {
   const sandbox = await createCheckout();
 
-  const global = await sandbox.agents(["skills", "add", "./vendor/alpha", "-l", "-g"]);
-  expect(global.code).toBe(2);
   const install = await sandbox.agents(["mcp", "install", "--local"]);
   expect(install.code).toBe(2);
 
@@ -268,6 +266,102 @@ test("--local is rejected with --global and without a source", async () => {
   expect(listed.code).toBe(0);
   expect(listed.stdout).toContain("alpha");
   await expect(lstat(path.join(sandbox.project, ".agents/agents.local.toml"))).rejects.toThrow();
+});
+
+test("--global with --local uses the home manifest and global harness destinations", async () => {
+  const sandbox = await createSandbox();
+  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": Alpha });
+  const shared = 'agents = ["claude-code", "codex"]\n';
+  await writeFiles(sandbox.home, { ".agents/agents.toml": shared });
+  const cliEnv = await stubClaude(sandbox);
+
+  await expectSuccess(sandbox.agents(["skills", "add", "./vendor/alpha", "--local", "--global"]));
+  await expectSuccess(sandbox.agents(["mcp", "install", "-g", "-l", "db", "--", "db"], cliEnv));
+
+  const manifest = await readFileText(sandbox.home, ".agents/agents.local.toml");
+  expect(manifest).toContain("alpha");
+  expect(manifest).toContain("[mcp.db]");
+  expect(await readFileText(sandbox.home, ".agents/agents.toml")).toBe(shared);
+  expect(await readFileText(sandbox.home, ".agents/skills/alpha/SKILL.md")).toBe(Alpha);
+  expect(await readFileText(sandbox.home, ".codex/config.toml")).toContain("[mcp_servers.db]");
+  const claude = JSON.parse(await readFileText(sandbox.home, ".claude.json"));
+  expect(claude.mcpServers.db.command).toBe("db");
+  await expect(lstat(path.join(sandbox.project, ".agents"))).rejects.toThrow();
+
+  const skills = await sandbox.agents(["skills", "list", "-g", "--json"]);
+  expect(JSON.parse(skills.stdout)).toEqual([
+    expect.objectContaining({ local: true, name: "alpha", status: "ok" }),
+  ]);
+  const mcp = await sandbox.agents(["mcp", "list", "-g", "--json"], cliEnv);
+  expect(JSON.parse(mcp.stdout)).toEqual([
+    expect.objectContaining({ local: true, name: "db", status: "ok" }),
+  ]);
+
+  const duplicate = await sandbox.agents(["mcp", "add", "-g", "--force", "db", "--", "other"]);
+  expect(duplicate.code).toBe(1);
+  expect(duplicate.stderr).toContain("used by both");
+  expect(await readFileText(sandbox.home, ".agents/agents.toml")).toBe(shared);
+
+  await expectSuccess(sandbox.agents(["skills", "remove", "-g", "-l", "alpha"]));
+  await expect(lstat(path.join(sandbox.home, ".agents/skills/alpha"))).rejects.toThrow();
+
+  // A global sync also cleans up local entries after their manifest is deleted.
+  await rm(path.join(sandbox.home, ".agents/agents.local.toml"));
+  await expectSuccess(sandbox.agents(["sync", "-g"], cliEnv));
+  expect(await readFileText(sandbox.home, ".codex/config.toml")).not.toContain("mcp_servers.db");
+  expect(JSON.parse(await readFileText(sandbox.home, ".claude.json")).mcpServers).toEqual({});
+});
+
+test.each([
+  ["skills install", ["skills", "install"]],
+  ["sync", ["sync"]],
+] as const)("global %s previews a skill moving to the local manifest", async (_name, command) => {
+  const sandbox = await createSandbox();
+  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": Alpha });
+  const shared = 'agents = ["codex"]\n';
+  await writeFiles(sandbox.home, { ".agents/agents.toml": shared });
+  await expectSuccess(sandbox.agents(["skills", "add", "./vendor/alpha", "-g"]));
+
+  const manifest = await readFileText(sandbox.home, ".agents/agents.toml");
+  const before = await readFileText(sandbox.home, ".agents/agents.lock");
+  await writeFiles(sandbox.home, {
+    ".agents/agents.local.toml": manifest,
+    ".agents/agents.toml": shared,
+  });
+
+  const dryRun = await sandbox.agents([...command, "-g", "--dry-run", "--json"]);
+  expect(dryRun.code).toBe(0);
+  expect(JSON.parse(dryRun.stdout).changes).toEqual([
+    expect.objectContaining({ kind: "skill", name: "alpha", op: "remove" }),
+    expect.objectContaining({ kind: "skill", name: "alpha", op: "add" }),
+  ]);
+  expect(await readFileText(sandbox.home, ".agents/agents.lock")).toBe(before);
+  expect(await readFileText(sandbox.home, ".agents/skills/alpha/SKILL.md")).toBe(Alpha);
+  await expect(lstat(path.join(sandbox.home, ".agents/agents.local.lock"))).rejects.toThrow();
+
+  await expectSuccess(sandbox.agents([...command, "-g"]));
+  const listed = await sandbox.agents(["skills", "list", "-g", "--json"]);
+  expect(JSON.parse(listed.stdout)).toEqual([
+    expect.objectContaining({ local: true, name: "alpha", status: "ok" }),
+  ]);
+});
+
+test("concurrent global MCP adds to both manifests preserve both servers", async () => {
+  const sandbox = await createSandbox();
+  await writeFiles(sandbox.home, { ".agents/agents.toml": 'agents = ["claude-code"]\n' });
+  const cliEnv = { ...(await stubClaude(sandbox)), CLAUDE_STUB_DELAY: "500" };
+
+  await Promise.all([
+    expectSuccess(sandbox.agents(["mcp", "add", "-g", "team", "--", "team"], cliEnv)),
+    expectSuccess(sandbox.agents(["mcp", "add", "-g", "-l", "mine", "--", "mine"], cliEnv)),
+  ]);
+
+  const claude = JSON.parse(await readFileText(sandbox.home, ".claude.json"));
+  expect(Object.keys(claude.mcpServers).toSorted()).toEqual(["mine", "team"]);
+  const global = JSON.parse(await readFileText(sandbox.home, ".agents/agents.lock"));
+  const local = JSON.parse(await readFileText(sandbox.home, ".agents/agents.local.lock"));
+  expect(Object.keys(global.mcp)).toEqual(["team"]);
+  expect(Object.keys(local.mcp)).toEqual(["mine"]);
 });
 
 test("a local Codex server needs an ignored config and fails before any write otherwise", async () => {

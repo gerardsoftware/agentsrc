@@ -32,6 +32,44 @@ async function readSettings(t3Home: string) {
   return SettingsFileSchema.parse(JSON.parse(await readFileText(t3Home, "userdata/settings.json")));
 }
 
+test("global MCP installs preserve T3 Code servers from both manifests", async () => {
+  const sandbox = await createSandbox();
+  const t3Home = path.join(sandbox.home, ".t3");
+
+  const local = await sandbox.agents([
+    "mcp",
+    "add",
+    "-g",
+    "-l",
+    "-a",
+    "t3code",
+    "mine",
+    "--",
+    "mine",
+  ]);
+
+  expect(local.code).toBe(0);
+  await writeFiles(t3Home, { "userdata/settings.json": "{}\n" });
+  const synced = await sandbox.agents(["sync", "-g"]);
+  expect(synced.code).toBe(0);
+  const restored = await readSettings(t3Home);
+  expect(Object.keys(restored.mcpServers)).toEqual(["mine"]);
+
+  await writeFiles(sandbox.home, {
+    ".agents/agents.toml": 'agents = ["t3code"]\n[mcp.team]\ncommand = "team"\n',
+  });
+
+  const installed = await sandbox.agents(["mcp", "install", "-g"]);
+  expect(installed.code).toBe(0);
+  const both = await readSettings(t3Home);
+  expect(Object.keys(both.mcpServers).toSorted()).toEqual(["mine", "team"]);
+
+  const removed = await sandbox.agents(["mcp", "remove", "-g", "-l", "mine"]);
+  expect(removed.code).toBe(0);
+  const remaining = await readSettings(t3Home);
+  expect(Object.keys(remaining.mcpServers)).toEqual(["team"]);
+});
+
 test("dry-run, install, repeat install, update preserving secrets, and removal work locally in settings.json", async () => {
   const sandbox = await createSandbox();
   const t3Home = path.join(sandbox.home, ".t3");

@@ -31,7 +31,7 @@ After editing the manifest or pulling a teammate's changes, run:
 arc sync
 ```
 
-This installs skills, then MCP servers. In a project, it applies the shared manifest and then the
+This installs skills, then MCP servers. It applies the shared manifest and then the
 [local manifest](#local-configuration). Use `arc skills install` or `arc mcp install` to apply only
 one feature. See the [Skills](skills.md#import-existing-skills) and
 [MCP Servers](mcp.md#import-existing-servers) guides to import an existing setup.
@@ -40,7 +40,7 @@ one feature. See the [Skills](skills.md#import-existing-skills) and
 
 Project commands use the nearest ancestor containing `.agents/agents.toml`,
 `.agents/agents.local.toml`, or `.agents/agents.local.lock`, or the current directory when none
-exists. Global commands use `~/.agents/agents.toml`. The scopes are managed separately.
+exists. Global commands use `~/.agents/agents.toml` and `~/.agents/agents.local.toml`.
 
 The `init`, `sync`, `skills`, and `mcp` commands accept these flags:
 
@@ -126,9 +126,15 @@ arc mcp add --local my-db -- node ./db.js
 arc skills remove my-skill --local
 ```
 
-`add`, `update`, `remove`, and `install <source>` accept `--local`. `sync`, `list`, and `install`
-without a source always cover both manifests. `list` marks local entries. `--local` cannot be used
-with `--global`.
+`add`, `update`, `remove`, and `install <source>` accept `--local`. Combine it with `--global`
+(`-g`) to use `~/.agents/agents.local.toml` and the agents' global installation paths.
+
+```bash
+arc mcp add --global --local my-db -- node /path/to/db.js
+```
+
+`sync`, `list`, and `install` without a source cover both manifests in the selected scope. `list`
+marks local entries.
 
 The local manifest has the same tables as the shared manifest, but it cannot use `extends`. Without
 its own `agents`, it uses the shared `agents`.
@@ -139,8 +145,8 @@ entry.
 
 ### Private Files
 
-The local layer needs a Git work tree. Before it writes, agentsrc lists each file that it creates in
-the repository's `.git/info/exclude`, which Git does not share:
+The project local layer needs a Git work tree. Before it writes, agentsrc lists each file that it
+creates in the repository's `.git/info/exclude`, which Git does not share:
 
 - `.agents/agents.local.toml`, `.agents/agents.local.lock`, and `.agents/skills-lock.local.json`.
 - Each local skill's `.agents/skills/<name>` and `.claude/skills/<name>`.
@@ -161,7 +167,7 @@ lock still owns. It does this before the shared install, so a name that the shar
 declares can move to it. A local entry that is still declared keeps its name: the shared install
 fails.
 
-Local MCP servers go to these places:
+Project local MCP servers go to these places:
 
 | Agent       | Local Destination                                                                    |
 | ----------- | ------------------------------------------------------------------------------------ |

@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { OperationError, UsageError } from "#errors.ts";
 import type { HarnessId } from "#harness/ids.ts";
 import { displayPath, displaySource, labelField } from "#ledger.ts";
@@ -27,12 +29,13 @@ import type { Scope } from "#scope.ts";
 import { Ui } from "#ui.ts";
 import { isSameValue } from "#util/config-value.ts";
 import type { ConfigValue } from "#util/config-value.ts";
+import { withFileLock } from "#util/file-lock.ts";
 import { readText } from "#util/read-text.ts";
 
 /** The flags that every command accepts. */
 export interface CommonFlags {
   global: boolean;
-  /** `--local`: use the private manifest of the project checkout instead of the shared one. */
+  /** `--local`: use the selected scope's private manifest. */
   local?: boolean;
   /** `--agent`: limits the run to these harnesses. */
   agents: HarnessId[] | undefined;
@@ -55,7 +58,7 @@ export interface Workspace {
   /** SHA-256 of every remote manifest that this run read, by URL. */
   remoteHashes: Record<string, string>;
   flags: CommonFlags;
-  /** The other manifest of a project checkout. Unset in global scope. */
+  /** The other manifest in the same scope, if present. */
   peer: Peer | undefined;
   /**
    * Skill names that an earlier step of this command removes from the other layer. A dry run has
@@ -100,6 +103,8 @@ export interface Peer {
   mcp: Set<string>;
   /** The peer's `agents`. A local manifest without `agents` uses the shared value. */
   agents: HarnessId[] | undefined;
+  /** The remote pins already read from the shared manifest. */
+  remoteHashes?: Record<string, string>;
 }
 
 /**
@@ -108,10 +113,6 @@ export interface Peer {
  */
 export async function loadWorkspace(flags: CommonFlags, cwd = process.cwd()): Promise<Workspace> {
   if (flags.local) {
-    if (flags.global) {
-      throw new UsageError("--local and --global cannot be used together.");
-    }
-
     const shared = await loadWorkspace({ ...flags, local: false }, cwd);
 
     return await loadLocalWorkspace(shared);
@@ -122,9 +123,7 @@ export async function loadWorkspace(flags: CommonFlags, cwd = process.cwd()): Pr
   const existing = await readAgentsLock(scope);
   const lock = existing ?? createAgentsLock();
 
-  const lockedHashes = Object.fromEntries(
-    Object.entries(lock.extends).map(([url, pin]) => [url, pin.sha256])
-  );
+  const lockedHashes = getLockedHashes(lock);
 
   const current = await resolveLayers(manifestFile, lockedHashes, "network");
   const manifest = mergeLayers(current.layers);
@@ -158,33 +157,36 @@ export async function loadWorkspace(flags: CommonFlags, cwd = process.cwd()): Pr
     lock,
     manifest,
     manifestFile,
-    peer: scope.kind === "project" ? await readLocalPeer(scope.root) : undefined,
+    peer: await readLocalPeer(scope.root),
     remoteHashes: current.remoteHashes,
     scope,
     simulated: flags.dryRun ? { locks: new Map(), servers: new Map() } : undefined,
   };
 }
 
-/** True when the project checkout at `root` has a local manifest or local lock. */
+/** True when the scope at `root` has a local manifest or local lock. */
 export function hasLocalLayer(root: string) {
   return hasEntry(localManifestPath(root)) || hasEntry(localLockPath(root));
 }
 
 /**
- * Opens the private layer of the checkout that `shared` belongs to. Its manifest is one plain
+ * Opens the private layer in the same scope as `shared`. Its manifest is one plain
  * file: it inherits nothing except the shared `agents`, and it cannot extend other manifests.
  */
 export async function loadLocalWorkspace(shared: Workspace): Promise<Workspace> {
-  if (shared.scope.kind !== "project") {
-    throw new UsageError("The local manifest belongs to a project. It has no global scope.");
+  const { root } = shared.scope;
+
+  const scope: Scope =
+    shared.scope.kind === "global"
+      ? { kind: "global", local: true, root }
+      : { kind: "project", local: { repository: await findRepository(root) }, root };
+
+  const manifestFile = manifestPath(scope);
+
+  if (scope.kind === "project") {
+    await assertPrivateFiles(scope, [manifestFile, agentsLockPath(scope), skillsLockPath(scope)]);
   }
 
-  const repository = await findRepository(shared.scope.root);
-  const scope = { kind: "project", local: { repository }, root: shared.scope.root } as const;
-  const manifestFile = manifestPath(scope);
-  // A local manifest or lock that Git publishes, or that links elsewhere, is not private, so every
-  // command stops here.
-  await assertPrivateFiles(scope, [manifestFile, agentsLockPath(scope), skillsLockPath(scope)]);
   const existing = await readAgentsLock(scope);
   const lock = existing ?? createAgentsLock();
   // A dry run that pruned this layer earlier in the command left its lock unwritten.
@@ -196,31 +198,60 @@ export async function loadLocalWorkspace(shared: Workspace): Promise<Workspace> 
     lock: simulated === undefined ? lock : { ...lock, mcp: simulated },
     manifest: await readLocalManifest(manifestFile, shared.manifest.agents),
     manifestFile,
-    peer: {
-      agents: shared.manifest.agents,
-      manifestFile: shared.manifestFile,
-      mcp: new Set([...Object.keys(shared.manifest.mcp), ...Object.keys(shared.lock.mcp)]),
-      skills: new Set([...Object.keys(shared.manifest.skills), ...shared.lock.skills]),
-    },
+    peer: describeSharedPeer(
+      shared.manifestFile,
+      shared.manifest,
+      shared.lock,
+      shared.remoteHashes
+    ),
     remoteHashes: {},
     scope,
     simulated: shared.simulated,
   };
 }
 
+function describeSharedPeer(
+  manifestFile: string,
+  manifest: ResolvedManifest,
+  lock: AgentsLock,
+  remoteHashes: Record<string, string>
+): Peer {
+  return {
+    agents: manifest.agents,
+    manifestFile,
+    mcp: new Set([...Object.keys(manifest.mcp), ...Object.keys(lock.mcp)]),
+    remoteHashes,
+    skills: new Set([...Object.keys(manifest.skills), ...lock.skills]),
+  };
+}
+
+function getLockedHashes(lock: AgentsLock) {
+  return Object.fromEntries(Object.entries(lock.extends).map(([url, pin]) => [url, pin.sha256]));
+}
+
 /**
- * Runs `step` while no other agentsrc run can change the local layer of the checkout, when the
- * step may write: in the local layer, or in a shared layer whose checkout has a local layer. The
- * local manifest and lock, or the shared layer's view of them, are read again under the lock, so
- * a change that another run made after the workspace was loaded is not lost. The lock is
- * reentrant, so a command can hold it across several steps.
+ * Serializes writes to the two layers in a scope. The lock is reentrant so a command can hold it
+ * across several steps. The project lock is only needed when the checkout has a local layer.
  */
 export async function withLocalState<Result>(workspace: Workspace, step: () => Promise<Result>) {
   const { flags, scope } = workspace;
-  const canWrite = !flags.dryRun && !flags.frozen;
-  const isProject = scope.kind === "project";
 
-  if (!canWrite || !isProject || (scope.local === undefined && !hasLocalLayer(scope.root))) {
+  if (flags.dryRun || flags.frozen) {
+    return await step();
+  }
+
+  if (scope.kind === "global") {
+    const lock = path.join(scope.root, ".agentsrc.write.lock");
+
+    return await withFileLock(lock, async () => {
+      await refreshGlobalState(workspace);
+      await refreshLocalState(workspace);
+
+      return await step();
+    });
+  }
+
+  if (!scope.local && !hasLocalLayer(scope.root)) {
     return await step();
   }
 
@@ -229,6 +260,37 @@ export async function withLocalState<Result>(workspace: Workspace, step: () => P
 
     return await step();
   });
+}
+
+/** Global layers share harness files even when the home directory has no Git work tree. */
+async function refreshGlobalState(workspace: Workspace) {
+  const { peer, scope } = workspace;
+
+  if (scope.local && peer !== undefined) {
+    const lock = (await readAgentsLock({ kind: "global", root: scope.root })) ?? createAgentsLock();
+
+    const current = await resolveLayers(
+      peer.manifestFile,
+      { ...getLockedHashes(lock), ...peer.remoteHashes },
+      "lock"
+    );
+
+    workspace.peer = describeSharedPeer(
+      peer.manifestFile,
+      mergeLayers(current.layers),
+      lock,
+      current.remoteHashes
+    );
+
+    return;
+  }
+
+  const existing = await readAgentsLock(scope);
+  const current = await reloadWorkspace(workspace);
+  workspace.lock = existing ?? createAgentsLock();
+  workspace.hasLock = existing !== undefined;
+  workspace.manifest = current.manifest;
+  workspace.remoteHashes = current.remoteHashes;
 }
 
 /** Reads the local manifest and lock again into `workspace`, or the shared layer's peer. */
@@ -273,18 +335,18 @@ export function assertOwnNames(workspace: Workspace, table: "skills" | "mcp") {
  * Records that the other layer gave up `released`: the names are no longer the peer's, and a dry
  * run plans as if their skill files were already gone. `simulated` covers the MCP servers.
  */
-export function releasePeerNames(workspace: Workspace, released: Released) {
+export function releasePeerNames(workspace: Workspace, released: Partial<Released>) {
   const { peer } = workspace;
 
   if (peer !== undefined) {
     workspace.peer = {
       ...peer,
-      mcp: new Set([...peer.mcp].filter((name) => !released.mcp.has(name))),
-      skills: new Set([...peer.skills].filter((name) => !released.skills.has(name))),
+      mcp: new Set([...peer.mcp].filter((name) => !released.mcp?.has(name))),
+      skills: new Set([...peer.skills].filter((name) => !released.skills?.has(name))),
     };
   }
 
-  if (workspace.flags.dryRun) {
+  if (workspace.flags.dryRun && released.skills !== undefined) {
     workspace.released = {
       skills: new Set([...(workspace.released?.skills ?? []), ...released.skills]),
     };
@@ -326,7 +388,7 @@ async function readLocalManifest(
   return { ...resolved, agents: resolved.agents ?? inheritedAgents };
 }
 
-/** The names that the local manifest of the checkout at `root` declares or owns. */
+/** The names that the local manifest at `root` declares or owns. */
 export async function readLocalPeer(root: string): Promise<Peer | undefined> {
   const manifestFile = localManifestPath(root);
   const text = await readText(manifestFile);

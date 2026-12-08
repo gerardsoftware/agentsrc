@@ -66,11 +66,13 @@ export interface SkillRow {
 /**
  * Makes the installed skills match the resolved manifest: installs what is missing or changed,
  * restores what was edited, and removes managed skills that are no longer declared.
+ * A dry run returns the skill names that the plan removes.
  */
 export async function installSkills(workspace: Workspace, options: { force: boolean }) {
-  await withLocalState(workspace, async () => {
-    await runInstall(workspace, { force: options.force, refresh: new Set() });
-  });
+  return await withLocalState(
+    workspace,
+    async () => await runInstall(workspace, { force: options.force, refresh: new Set() })
+  );
 }
 
 /** Adds the skills of `source` to the manifest, one entry per skill, then installs. */
@@ -325,7 +327,7 @@ async function runRemove(workspace: Workspace, names: string[]) {
     return;
   }
 
-  if (workspace.scope.local) {
+  if (workspace.scope.kind === "project" && workspace.scope.local) {
     // The removal plan is checked before the manifest changes, so a refused path leaves it intact.
     const skills = Object.fromEntries(
       Object.entries(workspace.manifest.skills).filter(([name]) => !names.includes(name))
@@ -404,7 +406,9 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
   if (flags.dryRun && options.refresh.size === 0) {
     reportSkillChanges(workspace.scope, plan);
 
-    return;
+    return new Set(
+      plan.actions.flatMap((action) => (action.kind === "remove" ? [action.name] : []))
+    );
   }
 
   if (flags.frozen) {
@@ -430,7 +434,7 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
     warnChangedSources(prepared);
     const isUnchanged = (item: PreparedSkill) => isUpToDate(item);
 
-    if (workspace.scope.local) {
+    if (workspace.scope.kind === "project" && workspace.scope.local) {
       await excludeLocalPaths(workspace.scope, getLocalPaths(workspace.scope, declared));
     } else if (workspace.scope.kind === "project") {
       // A pruned worktree no longer keeps its paths private, so a shared skill there is published.
@@ -440,7 +444,7 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
     const apply = async () => {
       await applySkills(workspace.scope, plan, prepared, { isUnchanged, now: new Date() });
 
-      if (workspace.scope.local) {
+      if (workspace.scope.kind === "project" && workspace.scope.local) {
         await releaseLocalPaths(workspace.scope, getReleasedPaths(workspace.scope, plan));
       }
 
@@ -516,7 +520,10 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
   }
 
   await applySkills(workspace.scope, plan, [], { isUnchanged: () => true, now: new Date() });
-  await releaseLocalPaths(workspace.scope, getReleasedPaths(workspace.scope, plan));
+
+  if (workspace.scope.kind === "project" && workspace.scope.local) {
+    await releaseLocalPaths(workspace.scope, getReleasedPaths(workspace.scope, plan));
+  }
 
   if (plan.lock.exists || Object.keys(plan.lock.skills).length > 0) {
     await writeSkillsLock(plan.lock);
@@ -535,7 +542,7 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
 async function assertPathsUsable(workspace: Workspace, plan: SkillPlan, declared: DeclaredSkill[]) {
   const { scope } = workspace;
 
-  if (scope.local) {
+  if (scope.kind === "project" && scope.local) {
     await assertPrivatePaths(scope, getRemovedPaths(scope, plan), "remove");
     // The real run lists these paths in info/exclude. A dry run checks that Git would then ignore them.
     await assertExcludable(scope, getLocalPaths(scope, declared));

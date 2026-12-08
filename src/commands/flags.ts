@@ -38,7 +38,7 @@ export const InstallFlagDefs = {
 /** Flags of the commands that write one manifest: `add`, `update`, `remove`, `install <source>`. */
 export const LocalFlagDef = {
   local: {
-    description: "Use the private manifest of this checkout, .agents/agents.local.toml",
+    description: "Use .agents/agents.local.toml in the selected scope",
     short: "l",
     type: "boolean",
   },
@@ -102,13 +102,24 @@ export async function openWorkspace(flags: ParsedFlags) {
 }
 
 /**
- * Opens the local layer of the checkout that `shared` belongs to, when it has one. `sync`, `list`
- * and `install` without a source always cover both manifests of a project.
+ * Opens the local layer when it exists. `sync`, `list` and `install` without a source cover
+ * both manifests in the selected scope. A dry run can pass skill names that its shared plan removes.
  */
-export async function openLocalLayer(shared: Workspace): Promise<Workspace | undefined> {
-  const hasLayer = shared.scope.kind === "project" && hasLocalLayer(shared.scope.root);
+export async function openLocalLayer(
+  shared: Workspace,
+  removedSkills?: Set<string>
+): Promise<Workspace | undefined> {
+  if (!hasLocalLayer(shared.scope.root)) {
+    return undefined;
+  }
 
-  return hasLayer ? await loadLocalWorkspace(shared) : undefined;
+  const local = await loadLocalWorkspace(shared);
+
+  if (removedSkills?.size) {
+    releasePeerNames(local, { skills: removedSkills });
+  }
+
+  return local;
 }
 
 /**
@@ -140,7 +151,7 @@ export async function pruneLocalLayer(
 export async function preflightServers(shared: Workspace, options: { force: boolean }) {
   const canWrite = !shared.flags.dryRun && !shared.flags.frozen;
 
-  if (!canWrite || shared.scope.kind !== "project" || !hasLocalLayer(shared.scope.root)) {
+  if (!canWrite || !hasLocalLayer(shared.scope.root)) {
     return;
   }
 

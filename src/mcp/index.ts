@@ -306,9 +306,9 @@ async function install(
   assertOwnNames(workspace, "mcp");
   const plan = await planServers(workspace, options);
   const canWrite = !workspace.flags.dryRun && !workspace.flags.frozen;
+  const isLocalProject = workspace.scope.kind === "project" && workspace.scope.local !== undefined;
 
-  // The local layer keeps its manifest and locks out of Git before it writes any of them.
-  if (workspace.scope.local && canWrite) {
+  if (isLocalProject && canWrite) {
     await excludeLocalFiles(workspace);
   }
 
@@ -338,8 +338,11 @@ async function install(
 
   if (workspace.flags.dryRun) {
     // The local layer's checks only read, so a dry run fails where the real run would.
-    if (workspace.scope.local) {
+    if (isLocalProject) {
       await assertExcludable(workspace.scope, getLocalFiles(workspace));
+    }
+
+    if (workspace.scope.local) {
       await prepareAdapters(workspace, plan.actions);
     }
 
@@ -417,7 +420,10 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
   const mcp = Object.fromEntries(Object.entries(owned).filter(([name]) => !released.has(name)));
 
   if (workspace.flags.dryRun) {
-    await assertExcludable(workspace.scope, getLocalFiles(workspace));
+    if (workspace.scope.kind === "project") {
+      await assertExcludable(workspace.scope, getLocalFiles(workspace));
+    }
+
     await prepareAdapters(workspace, actions);
     reportServerChanges(workspace, plan, actions);
     simulatePlan(workspace, actions, mcp);
@@ -425,7 +431,10 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
     return released;
   }
 
-  await excludeLocalFiles(workspace);
+  if (workspace.scope.kind === "project") {
+    await excludeLocalFiles(workspace);
+  }
+
   await prepareAdapters(workspace, actions);
   const applied: Action[] = [];
 
@@ -435,7 +444,10 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
     reportServerChanges(workspace, plan, applied);
   }
 
-  await releaseStaleClaims(workspace, plan.staleClaims);
+  await releaseStaleClaims(
+    workspace,
+    plan.staleClaims.filter((claim) => staleNames.has(claim.name))
+  );
   await saveLock(workspace, { ...workspace.lock, mcp });
 
   return released;

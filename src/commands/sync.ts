@@ -20,7 +20,7 @@ export const SyncCommand = defineCommand(
   "sync",
   {
     description:
-      "Install skills, then MCP servers, from the manifest. A project also applies its local manifest.",
+      "Install skills, then MCP servers, from the manifest. Includes the local manifest.",
   },
   (command) =>
     command
@@ -32,7 +32,7 @@ export const SyncCommand = defineCommand(
         if (
           !hasEntry(shared.manifestFile) &&
           !shared.hasLock &&
-          (shared.scope.kind !== "project" || !hasLocalLayer(shared.scope.root))
+          !hasLocalLayer(shared.scope.root)
         ) {
           Ui.info(`No manifest found. Run arc init${flags.global ? " -g" : ""} to create one.`);
 
@@ -44,12 +44,12 @@ export const SyncCommand = defineCommand(
         // No other run changes the local layer between the preflight and the steps it checked.
         await withLocalState(shared, async () => {
           await pruneLocalLayer(shared, { mcp: true, skills: true });
-          await installSkills(shared, options);
+          const removedSkills = await installSkills(shared, options);
           // A local server that cannot be written stops the run before the shared one is removed.
           await preflightServers(shared, options);
           await installServers(shared, options);
           // The local layer is read after the shared install, so it sees the shared names as they are now.
-          const local = await openLocalLayer(shared);
+          const local = await openLocalLayer(shared, removedSkills);
 
           if (local !== undefined) {
             await installSkills(local, options);

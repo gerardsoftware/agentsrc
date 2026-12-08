@@ -43,7 +43,7 @@ export const InstallCommand = defineCommand(
         if (args.source === undefined) {
           if (flags.local === true) {
             throw new UsageError(
-              "--local needs a source. Without one, install applies both manifests of the project."
+              "--local needs a source. Without one, install applies both manifests in the selected scope."
             );
           }
 
@@ -53,8 +53,8 @@ export const InstallCommand = defineCommand(
           // No other run changes the local layer between the steps.
           await withLocalState(shared, async () => {
             await pruneLocalLayer(shared, { mcp: false, skills: true });
-            await installSkills(shared, options);
-            const local = await openLocalLayer(shared);
+            const removedSkills = await installSkills(shared, options);
+            const local = await openLocalLayer(shared, removedSkills);
 
             if (local !== undefined) {
               await installSkills(local, options);

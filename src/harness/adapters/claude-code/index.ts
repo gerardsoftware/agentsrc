@@ -52,7 +52,7 @@ export const ClaudeCode: SkillAdapter = {
 
   mcp: {
     location: (scope) => {
-      if (scope.local) {
+      if (scope.kind === "project" && scope.local) {
         return `${userFile()} (local scope of ${scope.local.repository})`;
       }
 
@@ -66,7 +66,7 @@ export const ClaudeCode: SkillAdapter = {
       if (cliScope !== undefined) {
         const write = async () => {
           // Every worktree of a repository shares the local servers, so one claims a name first.
-          if (scope.local) {
+          if (scope.kind === "project" && scope.local) {
             await claimName(scope, ClaimNamespace, server.name);
           }
 
@@ -91,7 +91,7 @@ export const ClaudeCode: SkillAdapter = {
         };
 
         // Another project waits until the claim and the server it guards are both in place.
-        await (scope.local ? withLocalLock(scope, write) : write());
+        await (scope.kind === "project" && scope.local ? withLocalLock(scope, write) : write());
 
         return `Claude Code ${cliScope} config`;
       }
@@ -121,7 +121,7 @@ export const ClaudeCode: SkillAdapter = {
         await assertCliAvailable();
       }
 
-      if (!scope.local) {
+      if (scope.kind !== "project" || !scope.local) {
         return;
       }
 
@@ -152,7 +152,7 @@ export const ClaudeCode: SkillAdapter = {
         return;
       }
 
-      if (!scope.local) {
+      if (scope.kind !== "project" || !scope.local) {
         await removeStoredServer(scope, name);
 
         return;
@@ -206,7 +206,7 @@ function projectFile(scope: Scope) {
  * under the repository's main worktree, in `~/.claude.json`. A shared project uses `.mcp.json`.
  */
 function getCliScope(scope: Scope) {
-  if (scope.local) {
+  if (scope.kind === "project" && scope.local) {
     return "local";
   }
 
@@ -228,9 +228,10 @@ async function listServers(scope: Scope): Promise<HarnessServer[]> {
   }
 
   // Claude Code keys the local servers of every worktree by the repository's main worktree.
-  const keys = scope.local
-    ? ["projects", await findMainWorktree(scope.local.repository), ServersKey]
-    : [ServersKey];
+  const keys =
+    scope.kind === "project" && scope.local
+      ? ["projects", await findMainWorktree(scope.local.repository), ServersKey]
+      : [ServersKey];
 
   const servers = getValue(parseJson(text, file), keys);
 
@@ -261,7 +262,7 @@ async function isStored(scope: Scope, name: string) {
 
 /** Gives up the claim on a local server that a failed add did not store. */
 async function releaseUnstored(scope: Scope, name: string) {
-  if (scope.local && !(await isStored(scope, name))) {
+  if (scope.kind === "project" && scope.local && !(await isStored(scope, name))) {
     await releaseName(scope, ClaimNamespace, name);
   }
 }
