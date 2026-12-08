@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { symlink } from "node:fs/promises";
+import { mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -10,8 +10,33 @@ import {
 } from "#harness/adapters/t3code/index.ts";
 import { ownershipFilePath } from "#harness/adapters/t3code/state.ts";
 import { createServer } from "#mcp/entry.ts";
-import { createTempDir } from "#test/support/temp.ts";
+import { createTempDir, readFileText, writeFiles } from "#test/support/temp.ts";
 import type { ConfigTable } from "#util/config-value.ts";
+
+test("failed ownership write restores the original settings bytes", async () => {
+  const home = await createTempDir();
+  const settings = "userdata/settings.json";
+  const original = '{"theme":"dark"}\n';
+  await writeFiles(home, { [settings]: original });
+
+  const { T3_HOME, XDG_STATE_HOME } = process.env;
+
+  try {
+    process.env.T3_HOME = home;
+    process.env.XDG_STATE_HOME = path.join(home, "state");
+    const ownership = ownershipFilePath(path.join(home, settings));
+    // Block the atomic write while allowing the initial ownership read to succeed.
+    await mkdir(`${ownership}.${process.pid}.tmp`, { recursive: true });
+
+    await expect(
+      T3Code.mcp.add({ kind: "global", root: home }, createServer("docs", { command: "node" }))
+    ).rejects.toThrow("t3code-ownership-");
+    expect(await readFileText(home, settings)).toBe(original);
+  } finally {
+    process.env.T3_HOME = T3_HOME;
+    process.env.XDG_STATE_HOME = XDG_STATE_HOME;
+  }
+});
 
 test("renders stdio, pinned npm, and streamable HTTP servers with ${VAR} preserved", () => {
   const stdio = createServer("local_tools", {

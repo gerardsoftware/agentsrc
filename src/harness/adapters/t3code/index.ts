@@ -126,14 +126,18 @@ export const T3Code: Adapter = {
 
       const existing = decodeT3Server(previousRaw);
       const next = buildSettingsEntry(rendered, existing);
-      await writeFileAtomic(file, setJsonValue(text, [ServersKey, server.name], next), {
-        mode: SettingsFileMode,
-      });
+      const written = setJsonValue(text, [ServersKey, server.name], next);
+      await writeFileAtomic(file, written, { mode: SettingsFileMode });
 
       try {
         await addOwnedServer(file, server.name);
       } catch (error) {
-        await rollbackSettingsEntry(file, server.name, next, previousRaw, previous === undefined);
+        await rollbackSettingsEntry(file, server.name, {
+          entry: next,
+          previous,
+          previousRaw,
+          written,
+        });
 
         throw error;
       }
@@ -241,9 +245,12 @@ async function listServers(scope: Scope): Promise<HarnessServer[]> {
 async function rollbackSettingsEntry(
   file: string,
   name: string,
-  written: ConfigTable,
-  previousRaw: ConfigValue | undefined,
-  wasCreated: boolean
+  change: {
+    entry: ConfigTable;
+    previous: string | undefined;
+    previousRaw: ConfigValue | undefined;
+    written: string;
+  }
 ) {
   const current = await readText(file);
 
@@ -251,50 +258,26 @@ async function rollbackSettingsEntry(
     return;
   }
 
-  const parsed = parseJson(current, file);
-
-  if (!isSameValue(getValue(parsed, [ServersKey, name]), written)) {
-    return;
-  }
-
-  if (previousRaw !== undefined) {
-    await writeFileAtomic(file, setJsonValue(current, [ServersKey, name], previousRaw), {
-      mode: SettingsFileMode,
-    });
+  if (current === change.written) {
+    await (change.previous === undefined
+      ? rm(file, { force: true })
+      : writeFileAtomic(file, change.previous, { mode: SettingsFileMode }));
 
     return;
   }
 
-  const cleaned = removeJsonValue(current, [ServersKey, name]);
+  const keys = [ServersKey, name];
 
-  if (wasCreated && isEmptySettings(cleaned, file)) {
-    await rm(file, { force: true });
-
+  if (!isSameValue(getValue(parseJson(current, file), keys), change.entry)) {
     return;
   }
 
-  await writeFileAtomic(file, cleaned, { mode: SettingsFileMode });
-}
+  const restored =
+    change.previousRaw === undefined
+      ? removeJsonValue(current, keys)
+      : setJsonValue(current, keys, change.previousRaw);
 
-function isEmptySettings(text: string, file: string) {
-  const parsed = parseJson(text, file);
-
-  if (!isTable(parsed)) {
-    return false;
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.length === 0) {
-    return true;
-  }
-
-  return (
-    keys.length === 1 &&
-    keys[0] === ServersKey &&
-    isTable(parsed[ServersKey]) &&
-    Object.keys(parsed[ServersKey]).length === 0
-  );
+  await writeFileAtomic(file, restored, { mode: SettingsFileMode });
 }
 
 /** Decodes either T3's canonical `transport` entry or a flat snippet into canonical form. */
