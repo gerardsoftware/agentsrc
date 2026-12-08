@@ -17,6 +17,7 @@ const AgentsLockSchema = z.object({
       z.string(),
       z.object({
         hash: z.string(),
+        owned: z.boolean().optional(),
         package: z.string().optional(),
         version: z.string().optional(),
       })

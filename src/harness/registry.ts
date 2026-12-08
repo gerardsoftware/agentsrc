@@ -4,6 +4,7 @@ import { Codex } from "#harness/adapters/codex/index.ts";
 import { OhMyPi } from "#harness/adapters/oh-my-pi/index.ts";
 import { OpenCode } from "#harness/adapters/opencode/index.ts";
 import { Pi } from "#harness/adapters/pi/index.ts";
+import { T3Code } from "#harness/adapters/t3code/index.ts";
 import { HarnessIds } from "#harness/ids.ts";
 import type { HarnessId } from "#harness/ids.ts";
 import type { McpAuth } from "#harness/mcp-auth.ts";
@@ -37,24 +38,30 @@ export interface HarnessServer {
   config: ConfigValue;
 }
 
+/** Skill operations for a harness that supports skills. */
+export interface SkillOperations {
+  directory: (scope: Scope) => string;
+  list: (scope: Scope) => Promise<HarnessSkill[]>;
+  find: (scope: Scope, name: string) => Promise<HarnessSkill | undefined>;
+  /** Makes a canonical skill available to the harness. */
+  add: (scope: Scope, skill: CanonicalSkill) => Promise<void>;
+  remove: (scope: Scope, name: string) => Promise<void>;
+}
+
 /**
  * Everything agentsrc knows about one harness. Only an adapter knows the harness's paths and
  * formats. `list` and `find` report what is on disk and never read `agents.lock`.
  */
 export interface Adapter {
   id: HarnessId;
+  /** True when the harness is opt-in and must be selected explicitly rather than auto-detected. */
+  optIn?: boolean;
   /** Absent when subscription usage is unsupported. Each connection keeps one login for reads and claims. */
   usage?: UsageSource;
   /** True when the harness is installed on this machine. */
   detect: (scope?: Scope) => boolean;
-  skills: {
-    directory: (scope: Scope) => string;
-    list: (scope: Scope) => Promise<HarnessSkill[]>;
-    find: (scope: Scope, name: string) => Promise<HarnessSkill | undefined>;
-    /** Makes a canonical skill available to the harness. */
-    add: (scope: Scope, skill: CanonicalSkill) => Promise<void>;
-    remove: (scope: Scope, name: string) => Promise<void>;
-  };
+  /** Absent for MCP-only targets that do not manage skills. */
+  skills?: SkillOperations;
   mcp: {
     location: (scope: Scope) => string;
     /** Converts a scoped harness config to a manifest entry without resolving references. */
@@ -72,7 +79,29 @@ export interface Adapter {
     auth?: McpAuth;
     /** Shown when the harness requires manual in-app authentication instead of a CLI command. */
     manualAuthHint?: string;
+    /** Custom drift comparison when live entries hold adapter-managed secrets or metadata. */
+    isSameConfig?: (existing: ConfigValue, rendered: ConfigTable) => boolean;
+    /**
+     * When set, ownership for this adapter is tracked independently of `agents.lock`, rather than
+     * inferred from `lock.mcp` alone.
+     */
+    isManaged?: (scope: Scope, name: string) => Promise<boolean>;
+    /** True when this opt-in adapter owns at least one server in `scope`. */
+    hasManaged?: (scope: Scope) => Promise<boolean>;
+    /** Names currently owned by this adapter in `scope`, including any deleted outside agentsrc. */
+    listManaged?: (scope: Scope) => Promise<string[]>;
+    /** Releases an ownership claim without modifying the harness config. */
+    release?: (scope: Scope, name: string) => Promise<void>;
+    /** When set, returns false for scopes this adapter does not support. */
+    supportsScope?: (scope: Scope) => boolean;
   };
+}
+
+/** An adapter that supports skills in addition to MCP servers. */
+export type SkillAdapter = Adapter & { skills: SkillOperations };
+
+export function hasSkills(adapter: Adapter): adapter is SkillAdapter {
+  return adapter.skills !== undefined;
 }
 
 export const Adapters = {
@@ -82,9 +111,12 @@ export const Adapters = {
   antigravity: Antigravity,
   pi: Pi,
   "oh-my-pi": OhMyPi,
+  t3code: T3Code,
 } satisfies Record<HarnessId, Adapter>;
 
 export const AllAdapters: Adapter[] = HarnessIds.map((id) => Adapters[id]);
+
+export const AllSkillAdapters: SkillAdapter[] = AllAdapters.filter(hasSkills);
 
 /**
  * The harnesses one entry installs into. `agents` on the entry wins over `agents` in the manifest,
@@ -105,6 +137,15 @@ export function selectAdapters(choice: {
   return ids.map((id) => Adapters[id]);
 }
 
+/** Like `selectAdapters`, restricted to harnesses that support skills. */
+export function selectSkillAdapters(choice: {
+  flag: HarnessId[] | undefined;
+  entry: HarnessId[] | undefined;
+  manifest: HarnessId[] | undefined;
+}): SkillAdapter[] {
+  return selectAdapters(choice).filter(hasSkills);
+}
+
 export function detectHarnesses(): HarnessId[] {
-  return AllAdapters.flatMap((adapter) => (adapter.detect() ? [adapter.id] : []));
+  return AllAdapters.flatMap((adapter) => (!adapter.optIn && adapter.detect() ? [adapter.id] : []));
 }

@@ -11,7 +11,7 @@ import { createOpenCodeUsage } from "#harness/adapters/opencode/usage.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
 import { runInteractiveLogin, runStatusCommand, unknownStatuses } from "#harness/mcp-auth.ts";
 import type { McpAuth, McpAuthStatus } from "#harness/mcp-auth.ts";
-import type { Adapter, HarnessServer } from "#harness/registry.ts";
+import type { HarnessServer, SkillAdapter } from "#harness/registry.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { assertIgnoredFile } from "#local/git.ts";
 import type { McpServer } from "#mcp/entry.ts";
@@ -40,7 +40,7 @@ const ProjectFiles = [
 
 const GlobalFiles = ["opencode.json", "opencode.jsonc"];
 
-export const OpenCode: Adapter = {
+export const OpenCode: SkillAdapter = {
   detect: (scope) =>
     scope?.kind === "project"
       ? ProjectFiles.some((file) => existsSync(path.join(scope.root, file))) ||

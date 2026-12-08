@@ -12,7 +12,7 @@ import { createClaudeUsage } from "#harness/adapters/claude-code/usage.ts";
 import { parseImported } from "#harness/import-value.ts";
 import { runInteractiveLogin, runStatusCommand, unknownStatuses } from "#harness/mcp-auth.ts";
 import type { McpAuth, McpAuthStatus } from "#harness/mcp-auth.ts";
-import type { Adapter, HarnessServer } from "#harness/registry.ts";
+import type { HarnessServer, SkillAdapter } from "#harness/registry.ts";
 import { createLinkedSkills } from "#harness/skill-dirs.ts";
 import {
   assertUnpublished,
@@ -42,7 +42,7 @@ const ClaimNamespace = "claude-code:mcp";
 const MissingCli =
   "The `claude` command is not on PATH. agentsrc needs it to change Claude Code's global and local MCP servers.";
 
-export const ClaudeCode: Adapter = {
+export const ClaudeCode: SkillAdapter = {
   detect: (scope) =>
     scope?.kind === "project"
       ? existsSync(projectFile(scope)) || existsSync(path.join(scope.root, ".claude"))

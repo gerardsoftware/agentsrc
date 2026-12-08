@@ -7,7 +7,7 @@ import { z } from "zod";
 import { OperationError } from "#errors.ts";
 import { createAntigravityUsage } from "#harness/adapters/antigravity/usage.ts";
 import { literal, parseImported } from "#harness/import-value.ts";
-import type { Adapter, HarnessServer } from "#harness/registry.ts";
+import type { HarnessServer, SkillAdapter, SkillOperations } from "#harness/registry.ts";
 import { createLinkedSkills } from "#harness/skill-dirs.ts";
 import { UniversalSkills } from "#harness/universal.ts";
 import { assertIgnoredFile } from "#local/git.ts";
@@ -31,7 +31,7 @@ const StateDirs = ["antigravity", "antigravity-cli"];
 const GlobalSkills = createLinkedSkills(() => path.join(sharedConfigDir(), "skills"));
 
 /** A project reads `.agents/skills` itself. Global skills need a link or copy. */
-const Skills: Adapter["skills"] = {
+const Skills: SkillOperations = {
   directory: (scope) => pick(scope).directory(scope),
   add: (scope, skill) => pick(scope).add(scope, skill),
   find: (scope, name) => pick(scope).find(scope, name),
@@ -39,7 +39,7 @@ const Skills: Adapter["skills"] = {
   remove: (scope, name) => pick(scope).remove(scope, name),
 };
 
-export const Antigravity: Adapter = {
+export const Antigravity: SkillAdapter = {
   detect: (scope) =>
     scope?.kind === "project"
       ? existsSync(configFile(scope))
