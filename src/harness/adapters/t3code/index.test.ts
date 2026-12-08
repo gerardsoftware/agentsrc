@@ -108,7 +108,12 @@ test("decodeT3Server preserves enabled and oauth on flat HTTP snippets", () => {
     decodeT3Server({
       enabled: false,
       headers: { "X-Team": "eng" },
-      oauth: { clientId: "client-1", clientSecret: "plain-secret" },
+      oauth: {
+        clientId: "client-1",
+        clientSecret: "plain-secret",
+        issuer: "https://accounts.example.com",
+        tokenEndpoint: "https://oauth2.example.com/token",
+      },
       url: "https://mcp.linear.app/mcp",
     })
   ).toEqual({
@@ -117,7 +122,9 @@ test("decodeT3Server preserves enabled and oauth on flat HTTP snippets", () => {
       headers: [{ name: "X-Team", sensitive: false, value: "eng" }],
       oauth: {
         clientId: "client-1",
-        clientSecret: { sensitive: false, value: "plain-secret" },
+        clientSecret: { sensitive: true, value: "plain-secret" },
+        issuer: "https://accounts.example.com",
+        tokenEndpoint: "https://oauth2.example.com/token",
       },
       type: "http",
       url: "https://mcp.linear.app/mcp",

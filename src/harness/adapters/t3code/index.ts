@@ -49,13 +49,17 @@ const T3OAuthSecretSchema = z.object({
 const T3OAuthSchema = z.object({
   clientId: z.string().min(1),
   clientSecret: T3OAuthSecretSchema.optional(),
+  issuer: z.string().min(1).optional(),
+  tokenEndpoint: z.string().min(1).optional(),
 });
 
 const T3SnippetOAuthSchema = z.object({
   clientId: z.string().min(1),
   clientSecret: z
-    .union([z.string().transform((value) => ({ sensitive: false, value })), T3OAuthSecretSchema])
+    .union([z.string().transform((value) => ({ sensitive: true, value })), T3OAuthSecretSchema])
     .optional(),
+  issuer: z.string().min(1).optional(),
+  tokenEndpoint: z.string().min(1).optional(),
 });
 
 const T3StdioTransportSchema = z.object({

@@ -524,7 +524,7 @@ headers = { X-Team = "new" }
       headers: [{ name: "X-Team", sensitive: false, value: "new" }],
       oauth: {
         clientId: "flat-client",
-        clientSecret: { sensitive: false, value: "flat-secret" },
+        clientSecret: { sensitive: true, value: "flat-secret" },
       },
       type: "http",
       url: "https://mcp.linear.app/mcp",
