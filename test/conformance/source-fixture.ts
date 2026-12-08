@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { z } from "zod";
 
+import { trackTempDir } from "#test/support/temp.ts";
 import type { CommonFlags } from "#workspace.ts";
 
 /**
@@ -94,7 +95,7 @@ export const FixtureCommit = "550319b49acfd7a2332cdb4caa4940cb12a6105a";
 
 export async function createTempDir(prefix: string) {
   // The real path, because macOS reaches the temporary directory through a link.
-  return await realpath(await mkdtemp(path.join(tmpdir(), `agentsrc-${prefix}-`)));
+  return trackTempDir(await realpath(await mkdtemp(path.join(tmpdir(), `agentsrc-${prefix}-`))));
 }
 
 export async function readFixture(name: string) {
