@@ -66,3 +66,25 @@ jobs:
           version=$(node -p "require('./package.json').version")
           cat release/*.sha256 > release/SHA256SUMS
           gh release upload "v${version}" release/*.tar.gz release/*.sha256 release/SHA256SUMS --clobber
+
+      - name: Mint a token for the Homebrew tap
+        id: tap-app
+        if: steps.changesets.outputs.published == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: gerardsoftware
+          repositories: homebrew-tap
+          permission-contents: write
+
+      - name: Notify the Homebrew tap
+        if: steps.tap-app.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.tap-app.outputs.token }}
+        run: |
+          gh api --method POST repos/gerardsoftware/homebrew-tap/dispatches \
+            -f event_type=homebrew-release-ready \
+            -f 'client_payload[package]=agentsrc'
