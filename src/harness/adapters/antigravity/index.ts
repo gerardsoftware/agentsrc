@@ -36,7 +36,8 @@ const Skills: SkillOperations = {
   add: (scope, skill) => pick(scope).add(scope, skill),
   find: (scope, name) => pick(scope).find(scope, name),
   list: (scope) => pick(scope).list(scope),
-  remove: (scope, name) => pick(scope).remove(scope, name),
+  remove: (scope, name, source, previousSources) =>
+    pick(scope).remove(scope, name, source, previousSources),
 };
 
 export const Antigravity: SkillAdapter = {

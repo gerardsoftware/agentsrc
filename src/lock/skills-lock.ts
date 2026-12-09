@@ -21,12 +21,20 @@ const LocalVersion = 2;
 const LegacyLocalVersion = 1;
 const GlobalVersion = 3;
 
+interface LockedSkillSource {
+  dir: string;
+  /** The installation paths that contain or lead to the original files. */
+  protectedPaths: string[];
+}
+
 /** One skill in a skills lock. */
 export interface LockedSkill {
   /** `owner/repo`, a URL, or, for a local source, an absolute path. */
   source: string;
   sourceType: string;
   sourceUrl?: string;
+  /** Original directories and former sources still used by generated installations. */
+  sourceDirectories?: LockedSkillSource[];
   ref?: string;
   /** The skill's `SKILL.md` inside the source, such as `skills/pdf/SKILL.md`. */
   skillPath?: string;
@@ -49,7 +57,10 @@ export interface LockedSkill {
 }
 
 /** The fields of a lock entry that an install decides. */
-export type LockedSkillFields = Omit<LockedSkill, "extra" | "installedAt" | "updatedAt">;
+export type LockedSkillFields = Omit<
+  LockedSkill,
+  "extra" | "installedAt" | "sourceDirectories" | "updatedAt"
+>;
 
 export interface SkillsLock {
   kind: Scope["kind"];
@@ -73,6 +84,9 @@ const LockFileSchema = z
 const EntrySchema = z
   .object({
     installMode: z.string().optional(),
+    sourceDirectories: z
+      .array(z.object({ dir: z.string(), protectedPaths: z.array(z.string()) }))
+      .optional(),
     ref: z.string().optional(),
     skillName: z.string().optional(),
     skillPath: z.string().optional(),
@@ -167,7 +181,14 @@ export function parseSkillsLock(text: string, base: SkillsLock): SkillsLock {
 
     return [
       name,
-      isRelativeLocal ? { ...entry, source: path.resolve(lockDir, entry.source) } : entry,
+      {
+        ...entry,
+        source: isRelativeLocal ? path.resolve(lockDir, entry.source) : entry.source,
+        sourceDirectories: entry.sourceDirectories?.map((source) => ({
+          dir: path.resolve(lockDir, source.dir),
+          protectedPaths: source.protectedPaths.map((target) => path.resolve(lockDir, target)),
+        })),
+      },
     ] as const;
   });
 
@@ -280,6 +301,7 @@ function parseWith<Schema extends z.ZodType>(
 function readCommonFields(entry: z.infer<typeof EntrySchema>) {
   return {
     installMode: entry.installMode === "copy" ? ("copy" as const) : undefined,
+    sourceDirectories: entry.sourceDirectories,
     ref: entry.ref,
     skillName: entry.skillName,
     skillPath: entry.skillPath,
@@ -308,6 +330,10 @@ function toLocalEntry(entry: LockedSkill, lockDir: string) {
     skillName: entry.skillName,
     ...entry.extra,
     installMode: entry.installMode,
+    sourceDirectories: entry.sourceDirectories?.map((former) => ({
+      dir: toPortablePath(former.dir, lockDir),
+      protectedPaths: former.protectedPaths.map((target) => toPortablePath(target, lockDir)),
+    })),
   });
 }
 
@@ -323,6 +349,7 @@ function toGlobalEntry(entry: LockedSkill) {
     pluginName: entry.pluginName,
     ...entry.extra,
     installMode: entry.installMode,
+    sourceDirectories: entry.sourceDirectories?.map((former) => ({ ...former })),
     installedAt: entry.installedAt,
     updatedAt: entry.updatedAt,
   });

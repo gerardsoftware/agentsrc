@@ -34,7 +34,7 @@ Inspect existing project skills, then select imports while creating the manifest
 ```bash
 arc init --list
 arc init --skill style
-arc skills install --force
+arc sync
 ```
 
 Use a name from `--list`, or `--skill '*'` to import all skill candidates. For conflicting names,
@@ -42,8 +42,11 @@ select one origin explicitly, such as `--skill codex:style`. Add `-g` to inspect
 skills instead; the two scopes are inspected separately.
 
 `init` leaves existing agent files unchanged and never overwrites a manifest. `--yes` skips import
-selection unless you pass `--skill` explicitly. The install command's `--force` adopts selected
-imports and permits replacing conflicting installed skills.
+selection unless you pass `--skill` explicitly.
+
+If a local skill source is already in a project or global installation directory, sync uses it in
+place. Removing the manifest entry removes the generated links or copies and keeps the source. If
+sync reports a conflict with an unmanaged installation, use `--force` to replace it.
 
 If a manifest already exists, use `arc skills add <source>` or edit its skill entries, then install.
 
@@ -75,9 +78,9 @@ copy = true
 | `agents` | Agent selection for this entry.                                                           |
 | `copy`   | Copy into agent skill directories instead of linking. Defaults to `false`.                |
 
-The shared copy always lives in `.agents/skills/<name>`. When linking fails, agentsrc falls back to
-copying. `copy` does not change the location used by Codex, OpenCode, Pi, oh-my-pi, and Antigravity
-in a project.
+The shared skill is available at `.agents/skills/<name>`. If the source is in a harness directory,
+agentsrc links or copies it there and to the other harnesses. If linking fails, agentsrc makes a
+copy. Codex, OpenCode, Pi, oh-my-pi, and Antigravity read the shared directory in a project.
 
 An empty agent selection does not hide an installed project skill from Codex, OpenCode, Pi,
 oh-my-pi, or Antigravity: they read `.agents/skills` directly. See
@@ -153,9 +156,9 @@ your scrollback. These options need an interactive terminal. Scripts should pass
 
 ### Conflicts and Local Edits
 
-An untracked skill with the same name requires `--force` before agentsrc takes ownership. Preview
-adoption with `arc skills install --force --dry-run`, then apply with `arc skills install --force`.
-Alternatively, rename the skill to keep the existing installation.
+If an installation would replace an untracked skill with the same name, it requires `--force`.
+Preview the replacement with `arc skills install --force --dry-run`. Apply it with
+`arc skills install --force`. To keep the existing installation, rename the new skill.
 
 Cleanup preserves unmarked agent copies. Installed managed skills can be restored during install;
 make changes in their source and run `arc skills update` rather than editing installed copies.

@@ -539,6 +539,8 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
   const plan: SkillPlan = {
     ...full,
     actions: full.actions.filter((action) => action.kind === "remove"),
+    canonicalLinks: new Map(),
+    canonicalRepairs: new Set(),
     links: new Map(),
     repairs: new Map(),
     unlinks: new Map(),
@@ -585,7 +587,11 @@ async function assertPathsUsable(workspace: Workspace, plan: SkillPlan, declared
 /** The paths that the plan deletes: removed skills and dropped harness copies, as they are now. */
 function getRemovedPaths(scope: Scope, plan: SkillPlan) {
   const removed = plan.actions.flatMap((action) =>
-    action.kind === "remove" ? getSkillPaths(scope, action.name, action.holders) : []
+    action.kind === "remove"
+      ? getSkillPaths(scope, action.name, action.holders).filter(
+          (target) => !action.sourcePaths.has(target)
+        )
+      : []
   );
 
   const unlinked = [...plan.unlinks].flatMap(([name, adapters]) =>
@@ -602,14 +608,15 @@ function getRemovedPaths(scope: Scope, plan: SkillPlan) {
 function getLocalPaths(scope: Scope, declared: DeclaredSkill[]) {
   const files = [manifestPath(scope), agentsLockPath(scope), skillsLockPath(scope)];
 
-  const skills = declared.flatMap((skill) =>
-    getSkillPaths(scope, skill.name, [...skill.targets, ...skill.declaredTargets])
-  );
+  const skills = declared.flatMap((skill) => [
+    ...getSkillPaths(scope, skill.name, [...skill.targets, ...skill.declaredTargets]),
+    ...(skill.sourcePaths ?? []),
+  ]);
 
   return [...new Set([...files, ...skills])];
 }
 
-/** Paths of skills that the local layer removed, or removed from a harness. */
+/** Paths the local layer no longer claims. */
 function getReleasedPaths(scope: Scope, plan: SkillPlan) {
   const removed = plan.actions.flatMap((action) =>
     action.kind === "remove" ? getSkillPaths(scope, action.name, AllSkillAdapters) : []
@@ -619,7 +626,19 @@ function getReleasedPaths(scope: Scope, plan: SkillPlan) {
     getSkillPaths(scope, name, adapters).slice(1)
   );
 
-  return [...removed, ...unlinked];
+  const declared = plan.actions.flatMap((action) =>
+    action.kind === "remove" ? [] : [action.skill]
+  );
+
+  const kept = new Set(getLocalPaths(scope, declared));
+
+  const formerSources = declared.flatMap((skill) =>
+    (plan.previousSources.get(skill.name) ?? []).flatMap((source) =>
+      [...source.paths].filter((target) => !kept.has(target))
+    )
+  );
+
+  return [...new Set([...removed, ...unlinked, ...formerSources])];
 }
 
 function unknownSkills(workspace: Workspace, names: string[]) {
