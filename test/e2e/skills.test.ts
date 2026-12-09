@@ -107,6 +107,22 @@ test("sync records both domains in the lock and links installed skills", async (
   expect(result1.code).toBe(0);
 });
 
+test.each([
+  { value: "0", code: 0, message: "Skipping sync" },
+  { value: "FaLsE", code: 0, message: "Skipping sync" },
+  { value: "No", code: 0, message: "Skipping sync" },
+  { value: "1", code: 2, message: "Invalid manifest" },
+  { value: "TrUe", code: 2, message: "Invalid manifest" },
+  { value: "YeS", code: 2, message: "Invalid manifest" },
+])("sync with AGENTS_SYNC=$value exits with code $code", async ({ value, code, message }) => {
+  const sandbox = await createSandbox();
+  await writeFiles(sandbox.project, { ".agents/agents.toml": 'agents = "claude-code"\n' });
+
+  const result = await sandbox.agents(["sync"], { AGENTS_SYNC: value, CI: "true" });
+  expect(result.code).toBe(code);
+  expect(result.stderr).toContain(message);
+});
+
 test("adding several skills then removing them keeps every manifest edit", async () => {
   const sandbox = await createProject();
   const added = await sandbox.agents(["skills", "add", "./vendor", "--skill", "*"]);
