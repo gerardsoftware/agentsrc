@@ -313,8 +313,10 @@ test("updating an unchanged in-place skill leaves its shared copy intact", async
   await rm(path.join(sandbox.project, shared), { recursive: true });
   const repair = await sandbox.agents(["skills", "update", "style", "--json"]);
   expect(repair.code).toBe(0);
+
+  const repairedPath = await realpath(path.join(sandbox.project, shared));
   expect(JSON.parse(repair.stdout).changes).toMatchObject([
-    { op: "change", name: "style", targets: [path.join(sandbox.project, shared)] },
+    { op: "change", name: "style", targets: [repairedPath] },
   ]);
   expect(await readFileText(sandbox.project, `${shared}/SKILL.md`)).toBe(Skill);
 });
