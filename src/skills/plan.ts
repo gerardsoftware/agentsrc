@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { OperationError } from "#errors.ts";
 import { AllSkillAdapters, selectSkillAdapters } from "#harness/registry.ts";
 import type { SkillAdapter } from "#harness/registry.ts";
-import { isOwnedSkill } from "#harness/skill-dirs.ts";
+import { isManagedSkillTarget, isOwnedSkill } from "#harness/skill-dirs.ts";
 import { readsCanonicalSkills } from "#harness/universal.ts";
 import { findForeignExclusions } from "#local/git.ts";
 import {
@@ -16,7 +16,7 @@ import { hashLockedFiles, readSkillsLock } from "#lock/skills-lock.ts";
 import type { LockedSkill, SkillsLock } from "#lock/skills-lock.ts";
 import type { ManifestLocation } from "#manifest/load.ts";
 import type { SkillEntry } from "#manifest/schema.ts";
-import { skillsDir } from "#scope.ts";
+import { hasEntry, skillsDir } from "#scope.ts";
 import type { Scope } from "#scope.ts";
 import {
   assertSkillName,
@@ -40,6 +40,8 @@ export interface DeclaredSkill {
   source: ParsedSource;
   /** The skill's name in the source. It differs from `name` when the key renames the skill. */
   sourceName: string;
+  /** The local source is already at an installation path. */
+  sourcePaths: ReadonlySet<string> | undefined;
   /** The harnesses to install into in this run. */
   targets: SkillAdapter[];
   /** The harnesses that the manifest selects, before `--agent` limits the run. */
@@ -50,6 +52,11 @@ export interface DeclaredSkill {
 export type InstalledState = "ok" | "modified" | "missing";
 
 export type InstallReason = "new" | "changed" | "forced" | "update";
+
+interface InstalledSource {
+  dir: string;
+  paths: ReadonlySet<string>;
+}
 
 export type SkillAction =
   /** Installed and unchanged. Harnesses that lack it get it. */
@@ -68,10 +75,12 @@ export type SkillAction =
   | {
       kind: "remove";
       name: string;
+      sourcePaths: ReadonlySet<string>;
       holders: SkillAdapter[];
       /** The holders a person reads the skill in: every own copy, and a shared one when targeted. */
       agents: SkillAdapter[];
       source?: string;
+      sourceDir?: string;
     };
 
 export interface SkillPlan {
@@ -79,6 +88,13 @@ export interface SkillPlan {
   force: boolean;
   /** Per skill: harnesses to make the skill available in. */
   links: Map<string, SkillAdapter[]>;
+  /** Shared directory links or copies to create from a source in a harness directory. */
+  canonicalLinks: Map<string, boolean>;
+  /** Shared installations that need a repair even when the source content is current. */
+  canonicalRepairs: Set<string>;
+  /** Earlier source directories whose generated links and copies are still owned. */
+  previousSources: ReadonlyMap<string, InstalledSource[]>;
+  retainPreviousSources: boolean;
   /** Per skill: the harnesses in `links` whose copy or link is missing or differs from the lock. */
   repairs: Map<string, SkillAdapter[]>;
   /** Per skill: harnesses that are no longer targets but still have the managed skill. */
@@ -105,6 +121,13 @@ export function declareSkills(
     .map(([name, declared]) => {
       assertSkillName(name, "The skill name");
       const { entry } = declared;
+      const parsed = resolveEntrySource(entry, workspace.scope);
+
+      const original = getInstalledSource(workspace.scope, name, parsed.type, parsed.url);
+      const source = original === undefined ? parsed : { ...parsed, url: original.dir };
+
+      const sourceName =
+        entry.skill ?? parseSource(entry.source, { cwd: workspace.scope.root }).skillFilter ?? name;
 
       return {
         declaredIn: declared.declaredIn,
@@ -114,12 +137,10 @@ export function declareSkills(
           manifest: manifest.agents,
         }),
         entry,
+        sourcePaths: original?.paths,
         name,
-        source: resolveEntrySource(entry, workspace.scope),
-        sourceName:
-          entry.skill ??
-          parseSource(entry.source, { cwd: workspace.scope.root }).skillFilter ??
-          name,
+        source,
+        sourceName,
         targets: selectSkillAdapters({
           entry: entry.agents,
           flag: flags.agents,
@@ -148,37 +169,22 @@ export async function planSkills(
     assertSkillName(name, "The managed skill name");
   }
 
-  for (const skill of declared) {
-    const hasCanonical = existsSync(getCanonicalDir(scope, skill.name));
+  const previousSources = new Map(
+    [...new Set([...managed, ...declared.map((skill) => skill.name)])].flatMap((name) => {
+      const sources = getLockedSourceTargets(scope, name, lock.skills[name]);
 
-    // oxlint-disable-next-line no-await-in-loop
-    const holders = await Promise.all(
-      skill.targets.map((adapter) => adapter.skills.find(scope, skill.name))
-    );
+      return sources.length === 0 ? [] : [[name, sources] as const];
+    })
+  );
 
-    // A dry run keeps the files of a name that the other layer gave up earlier in this command.
-    const isReleased = workspace.released?.skills.has(skill.name) === true;
-
-    if (
-      !options.force &&
-      !isReleased &&
-      !managed.has(skill.name) &&
-      (lock.skills[skill.name] !== undefined ||
-        hasCanonical ||
-        holders.some((holder) => holder !== undefined))
-    ) {
-      throw new OperationError(
-        `${skill.name} is an untracked skill. Use --force to take it over, or rename it.`
-      );
-    }
+  if (!options.force) {
+    assertSkillTargetsFree(workspace, declared, lock, previousSources, managed);
   }
 
   const declaredNames = new Set(declared.map((skill) => skill.name));
   const problems = getLockProblems(workspace, lock, declared);
 
-  const states = await Promise.all(
-    declared.map((skill) => getInstalledState(scope, lock, skill.name, lock.skills[skill.name]))
-  );
+  const states = await Promise.all(declared.map((skill) => getInstalledState(scope, lock, skill)));
 
   const actions: SkillAction[] = declared.map((skill, index) => {
     const locked = lock.skills[skill.name];
@@ -200,23 +206,54 @@ export async function planSkills(
 
   const targets = getManifestTargets(workspace);
 
-  for (const name of removed) {
-    // oxlint-disable-next-line no-await-in-loop
-    const holders = await ownedHolders(scope, name, AllSkillAdapters);
+  const removals = await Promise.all(
+    removed.map(async (name): Promise<SkillAction> => {
+      const locked = lock.skills[name];
+      const sources = previousSources.get(name) ?? [];
+      const sourceDir = sources.find(({ dir }) => dir === locked?.source)?.dir;
+      const paths = new Set(sources.flatMap((source) => [...source.paths]));
 
-    // A universal harness holds every skill in `.agents/skills`, targeted or not.
-    const agents = holders.filter(
-      (adapter) => !readsCanonicalSkills(adapter, scope) || targets.includes(adapter)
-    );
+      const holders = await ownedHolders(
+        scope,
+        name,
+        AllSkillAdapters,
+        sourceDir,
+        paths,
+        sources.map(({ dir }) => dir)
+      );
 
-    actions.push({ kind: "remove", name, holders, agents, source: lock.skills[name]?.source });
-  }
+      // A universal harness holds every skill in `.agents/skills`, targeted or not.
+      const agents = holders.filter(
+        (adapter) => !readsCanonicalSkills(adapter, scope) || targets.includes(adapter)
+      );
 
-  const { links, repairs } = await planLinks(scope, lock, actions, options.force);
+      return {
+        kind: "remove",
+        name,
+        sourcePaths: paths,
+        holders,
+        agents,
+        source: locked?.source,
+        sourceDir,
+      };
+    })
+  );
+
+  actions.push(...removals);
+
+  const { canonicalLinks, canonicalRepairs, links, repairs } = await planLinks(
+    scope,
+    lock,
+    actions,
+    managed,
+    previousSources,
+    options.force
+  );
 
   const unlinks = await planUnlinks(
     workspace,
-    declared.filter((skill) => managed.has(skill.name))
+    declared.filter((skill) => managed.has(skill.name)),
+    previousSources
   );
 
   problems.push(
@@ -226,37 +263,94 @@ export async function planSkills(
         : [`${action.kind === "remove" ? action.name : action.skill.name} needs ${action.kind}.`]
     ),
     ...[...links.keys()].map((name) => `${name} needs a harness copy or link.`),
+    ...[...canonicalLinks.keys()].map((name) => `${name} needs a shared copy or link.`),
     ...[...unlinks.keys()].map((name) => `${name} must be removed from a dropped harness.`)
   );
 
   return {
     actions,
+    canonicalLinks,
+    canonicalRepairs,
     force: options.force,
     hasNoHarness: declared.some((skill) => skill.targets.length === 0),
     links,
     lock,
+    previousSources,
     problems,
     repairs,
+    retainPreviousSources: workspace.flags.agents !== undefined,
     universalLeaks: findUniversalLeaks(workspace, declared),
     unlinks,
   };
 }
 
-/** How the installed copy of `name` compares with its lock entry. */
-export async function getInstalledState(
-  scope: Scope,
+function assertSkillTargetsFree(
+  workspace: Workspace,
+  declared: DeclaredSkill[],
   lock: SkillsLock,
-  name: string,
-  locked: LockedSkill | undefined
-): Promise<InstalledState> {
-  return await getDirectoryState(getCanonicalDir(scope, name), lock, name, locked);
+  previousSources: ReadonlyMap<string, InstalledSource[]>,
+  managed: ReadonlySet<string>
+) {
+  const { scope } = workspace;
+
+  for (const skill of declared) {
+    const { name } = skill;
+
+    // A dry run keeps the files of a name that the other layer gave up earlier in this command.
+    if (workspace.released?.skills.has(name) === true) {
+      continue;
+    }
+
+    const locked = lock.skills[name];
+    const sources = previousSources.get(name) ?? [];
+    const targets = getSkillPaths(scope, name, skill.targets);
+
+    const overwritesSource = targets.some(
+      (target) =>
+        sources.some((source) => source.paths.has(target)) &&
+        !skill.sourcePaths?.has(target) &&
+        hasEntry(target)
+    );
+
+    if (overwritesSource) {
+      throw new OperationError(
+        `${name} uses an existing skill directory as its source. Use --force to replace it, or rename the new skill.`
+      );
+    }
+
+    if (
+      managed.has(name) ||
+      (skill.sourcePaths !== undefined &&
+        (locked === undefined || locked.source === skill.source.url))
+    ) {
+      continue;
+    }
+
+    if (locked !== undefined || targets.some(hasEntry)) {
+      throw new OperationError(
+        `${name} is an untracked skill. Use --force to take it over, or rename it.`
+      );
+    }
+  }
+}
+
+/** How the installed copy of `name` compares with its lock entry. */
+async function getInstalledState(scope: Scope, lock: SkillsLock, skill: DeclaredSkill) {
+  return await getDirectoryState(
+    getSkillSourceDir(scope, skill),
+    lock,
+    skill.name,
+    lock.skills[skill.name],
+    skill.sourcePaths !== undefined
+  );
 }
 
 async function getDirectoryState(
   dir: string,
   lock: SkillsLock,
   name: string,
-  locked: LockedSkill | undefined
+  locked: LockedSkill | undefined,
+  inPlace: boolean
 ): Promise<InstalledState> {
   if (!existsSync(path.join(dir, "SKILL.md"))) {
     return "missing";
@@ -270,7 +364,7 @@ async function getDirectoryState(
   try {
     const files = await collectSkillFiles(dir);
     // The global lock hashes a renamed skill with its source name, so the rename is undone first.
-    const isRenamedGlobal = lock.kind === "global" && locked.skillName !== undefined;
+    const isRenamedGlobal = !inPlace && lock.kind === "global" && locked.skillName !== undefined;
     const hashed = isRenamedGlobal ? renameSkillFiles(files, locked.skillName ?? name) : files;
 
     return hashLockedFiles(lock.kind, locked.sourceType, hashed) === locked.hash
@@ -284,23 +378,23 @@ async function getDirectoryState(
 /** Content status across the canonical directory and the selected harnesses. */
 export async function getSkillState(scope: Scope, lock: SkillsLock, skill: DeclaredSkill) {
   const locked = lock.skills[skill.name];
-  const canonical = await getInstalledState(scope, lock, skill.name, locked);
+
+  const paths = new Set([
+    ...getSkillPaths(scope, skill.name, skill.targets),
+    getSkillSourceDir(scope, skill),
+  ]);
 
   const states = await Promise.all(
-    skill.targets.map(async (adapter) => {
-      const found = await adapter.skills.find(scope, skill.name);
-
-      return found === undefined
-        ? "missing"
-        : await getDirectoryState(found.dir, lock, skill.name, locked);
-    })
+    [...paths].map((dir) =>
+      getDirectoryState(dir, lock, skill.name, locked, skill.sourcePaths !== undefined)
+    )
   );
 
-  if (canonical === "missing" || states.includes("missing")) {
+  if (states.includes("missing")) {
     return "missing";
   }
 
-  return canonical === "modified" || states.includes("modified") ? "modified" : "ok";
+  return states.includes("modified") ? "modified" : "ok";
 }
 
 /** The canonical copy of a skill, then its copy or link in each harness with its own directory. */
@@ -338,6 +432,82 @@ export function getCanonicalDir(scope: Scope, name: string) {
   assertSkillName(name, "The skill name");
 
   return path.join(skillsDir(scope), name);
+}
+
+export function getSkillSourceDir(scope: Scope, skill: DeclaredSkill) {
+  return skill.sourcePaths === undefined ? getCanonicalDir(scope, skill.name) : skill.source.url;
+}
+
+function getLockedSourceTargets(scope: Scope, name: string, locked: LockedSkill | undefined) {
+  if (locked === undefined) {
+    return [];
+  }
+
+  const current = getInstalledSource(scope, name, locked.sourceType, locked.source);
+
+  const sources = new Map(
+    (locked.sourceDirectories ?? []).map(({ dir, protectedPaths }) => [
+      dir,
+      new Set(protectedPaths),
+    ])
+  );
+
+  if (current !== undefined) {
+    sources.set(locked.source, new Set([...(sources.get(locked.source) ?? []), ...current.paths]));
+  }
+
+  return [...sources].map(([dir, paths]) => ({ dir, paths }));
+}
+
+/** Keep each directory needed to reach the original files, including links from older installs. */
+function getInstalledSource(
+  scope: Scope,
+  name: string,
+  type: string,
+  source: string
+): InstalledSource | undefined {
+  if (type !== "local") {
+    return;
+  }
+
+  const locations = new Set<string>();
+  let current = resolveSkillLocation(source);
+
+  for (;;) {
+    if (locations.has(current)) {
+      throw new OperationError(`The skill source ${source} has a circular directory link.`);
+    }
+
+    locations.add(current);
+    const stats = lstatSync(current, { throwIfNoEntry: false });
+
+    if (stats?.isSymbolicLink() !== true) {
+      break;
+    }
+
+    current = resolveSkillLocation(path.resolve(path.dirname(current), readlinkSync(current)));
+  }
+
+  const targets = getSkillPaths(scope, name, AllSkillAdapters).filter((target) => {
+    const location = resolveSkillLocation(target);
+
+    return [...locations].some((item) => path.relative(item, location) === "");
+  });
+
+  const dir = targets.find((target) => path.relative(target, source) === "") ?? targets[0];
+
+  // Keep the lock and generated links usable if a source alias outside the targets is removed.
+  return dir === undefined ? undefined : { dir, paths: new Set(targets) };
+}
+
+function resolveSkillLocation(dir: string) {
+  const parent = path.dirname(dir);
+
+  try {
+    return path.join(realpathSync(parent), path.basename(dir));
+  } catch {
+    return dir;
+  }
 }
 
 /**
@@ -401,7 +571,10 @@ function chooseAction(
     return { kind: "install", previous: locked, reason: "changed", skill, state };
   }
 
-  if (options.refresh.has(skill.name)) {
+  if (
+    options.refresh.has(skill.name) ||
+    (skill.sourcePaths !== undefined && state === "modified")
+  ) {
     return { kind: "install", previous: locked, reason: "update", skill, state };
   }
 
@@ -447,50 +620,93 @@ function getLockProblems(workspace: Workspace, lock: SkillsLock, declared: Decla
   ];
 }
 
-async function planLinks(scope: Scope, lock: SkillsLock, actions: SkillAction[], force: boolean) {
+async function planLinks(
+  scope: Scope,
+  lock: SkillsLock,
+  actions: SkillAction[],
+  managed: ReadonlySet<string>,
+  previousSources: ReadonlyMap<string, InstalledSource[]>,
+  force: boolean
+) {
+  const canonicalLinks = new Map<string, boolean>();
+  const canonicalRepairs = new Set<string>();
+
   const pairs = await Promise.all(
     actions.map(async (action) => {
       if (action.kind === "remove") {
         return [];
       }
 
+      const { skill } = action;
+      const { name } = skill;
+      const canonical = getCanonicalDir(scope, name);
+      const source = getSkillSourceDir(scope, skill);
+      const previousDirs = previousSources.get(name)?.map(({ dir }) => dir);
+      const locked = action.kind === "install" ? action.previous : action.locked;
+      const pendingWrite = action.kind !== "keep";
+
+      if (skill.sourcePaths !== undefined && !skill.sourcePaths.has(canonical)) {
+        const wasManagedCopy =
+          managed.has(name) && locked !== undefined && !previousDirs?.includes(locked.source);
+
+        const replaceCanonical = force || wasManagedCopy;
+        const state = await getLinkState(canonical, replaceCanonical);
+
+        if (pendingWrite || state !== "ok") {
+          canonicalLinks.set(name, replaceCanonical);
+        }
+
+        if (state !== "ok") {
+          canonicalRepairs.add(name);
+        }
+      }
+
+      const targets = skill.targets.filter((adapter) => {
+        const target = path.join(adapter.skills.directory(scope), name);
+
+        return (
+          skill.sourcePaths === undefined ||
+          (!readsCanonicalSkills(adapter, scope) && !skill.sourcePaths.has(target))
+        );
+      });
+
       const found = await Promise.all(
-        action.skill.targets.map(async (adapter) => {
-          const existing = await adapter.skills.find(scope, action.skill.name);
+        targets.map((adapter) =>
+          getLinkState(path.join(adapter.skills.directory(scope), name), force)
+        )
+      );
 
-          if (existing === undefined) {
-            return "missing";
-          }
+      const links = targets.filter((_, index) => pendingWrite || found[index] !== "ok");
+      const repairs = targets.filter((_, index) => found[index] !== "ok");
 
-          if (
-            !force &&
-            !(await isOwnedSkill(existing.dir, getCanonicalDir(scope, action.skill.name)))
-          ) {
+      return links.length > 0 ? [[name, { links, repairs }] as const] : [];
+
+      async function getLinkState(target: string, replace: boolean) {
+        if (!hasEntry(target)) {
+          return "missing";
+        }
+
+        if (!replace && !(await isOwnedSkill(target, source))) {
+          if (!(await isManagedSkillTarget(target, source, canonical, previousDirs))) {
             throw new OperationError(
-              `Cannot replace unmanaged skill ${existing.dir}. Use --force to take it over.`
+              `Cannot replace unmanaged skill ${target}. Use --force to take it over.`
             );
           }
 
-          const locked = action.kind === "install" ? action.previous : action.locked;
+          // Even matching files must move to the current source before its predecessor is forgotten.
+          return "modified";
+        }
 
-          return await getDirectoryState(existing.dir, lock, action.skill.name, locked);
-        })
-      );
-
-      // Any action but `keep` rewrites the skill, so every target is linked again.
-      const links = action.skill.targets.filter(
-        (_, index) => action.kind !== "keep" || found[index] !== "ok"
-      );
-
-      const repairs = action.skill.targets.filter((_, index) => found[index] !== "ok");
-
-      return links.length > 0 ? [[action.skill.name, { links, repairs }] as const] : [];
+        return await getDirectoryState(target, lock, name, locked, skill.sourcePaths !== undefined);
+      }
     })
   );
 
   const planned = pairs.flat();
 
   return {
+    canonicalLinks,
+    canonicalRepairs,
     links: new Map(planned.map(([name, { links }]) => [name, links])),
     repairs: new Map(planned.map(([name, { repairs }]) => [name, repairs])),
   };
@@ -500,7 +716,11 @@ async function planLinks(scope: Scope, lock: SkillsLock, actions: SkillAction[],
  * Harnesses that hold a managed skill but are no longer its targets. Every adapter is asked, not
  * only the targets. `--agent` limits the run, so only the harnesses it names are changed.
  */
-async function planUnlinks(workspace: Workspace, managed: DeclaredSkill[]) {
+async function planUnlinks(
+  workspace: Workspace,
+  managed: DeclaredSkill[],
+  previousSources: ReadonlyMap<string, InstalledSource[]>
+) {
   const flag = workspace.flags.agents;
 
   const candidates = AllSkillAdapters.filter(
@@ -511,11 +731,25 @@ async function planUnlinks(workspace: Workspace, managed: DeclaredSkill[]) {
 
   const pairs = await Promise.all(
     managed.map(async (skill) => {
+      const sources = previousSources.get(skill.name) ?? [];
+
       const dropped = candidates.filter(
         (adapter) => !skill.declaredTargets.includes(adapter) && !skill.targets.includes(adapter)
       );
 
-      const holders = await ownedHolders(workspace.scope, skill.name, dropped);
+      const protectedPaths = new Set([
+        ...(skill.sourcePaths ?? []),
+        ...sources.flatMap((source) => [...source.paths]),
+      ]);
+
+      const holders = await ownedHolders(
+        workspace.scope,
+        skill.name,
+        dropped,
+        getSkillSourceDir(workspace.scope, skill),
+        protectedPaths,
+        sources.map(({ dir }) => dir)
+      );
 
       return holders.length > 0 ? [[skill.name, holders] as const] : [];
     })
@@ -524,17 +758,30 @@ async function planUnlinks(workspace: Workspace, managed: DeclaredSkill[]) {
   return new Map(pairs.flat());
 }
 
-async function ownedHolders(scope: Scope, name: string, adapters: SkillAdapter[]) {
+async function ownedHolders(
+  scope: Scope,
+  name: string,
+  adapters: SkillAdapter[],
+  source?: string,
+  sourcePaths?: ReadonlySet<string>,
+  previousSources?: readonly string[]
+) {
+  const canonical = getCanonicalDir(scope, name);
+
   const owned = await Promise.all(
     adapters.map(async (adapter) => {
       const found = await adapter.skills.find(scope, name);
 
-      if (found === undefined) {
+      if (found === undefined || sourcePaths?.has(found.dir)) {
         return false;
       }
 
-      if (await isOwnedSkill(found.dir, getCanonicalDir(scope, name))) {
+      if (await isManagedSkillTarget(found.dir, source ?? canonical, canonical, previousSources)) {
         return true;
+      }
+
+      if (found.dir === canonical) {
+        return false;
       }
 
       Ui.warn(`Leaving unmanaged skill ${found.dir} in place.`);

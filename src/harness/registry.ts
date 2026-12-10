@@ -21,11 +21,13 @@ export interface HarnessSkill {
   dir: string;
 }
 
-/** A skill that agentsrc has installed into `.agents/skills`. */
+/** A skill to install in a harness directory. */
 export interface CanonicalSkill {
   name: string;
-  /** The canonical copy, `.agents/skills/<name>`. */
+  /** The directory that supplies the skill's files. */
   dir: string;
+  /** Former sources of installations that can still be replaced. */
+  previousDirs?: readonly string[];
   /** Copy into the harness directory instead of linking. */
   copy: boolean;
   /** Explicit permission to replace a foreign target. */
@@ -45,7 +47,12 @@ export interface SkillOperations {
   find: (scope: Scope, name: string) => Promise<HarnessSkill | undefined>;
   /** Makes a canonical skill available to the harness. */
   add: (scope: Scope, skill: CanonicalSkill) => Promise<void>;
-  remove: (scope: Scope, name: string) => Promise<void>;
+  remove: (
+    scope: Scope,
+    name: string,
+    source?: string,
+    previousSources?: readonly string[]
+  ) => Promise<void>;
 }
 
 /**

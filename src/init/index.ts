@@ -83,8 +83,10 @@ export async function initialize(options: InitOptions, cwd = process.cwd()) {
   Ui.info(`Created ${displayPath(file)}${harnesses}.`);
 
   if (skills.length > 0 || mcp.length > 0) {
-    const sync = `arc sync${options.global ? " -g" : ""} --force`;
-    Ui.hint(`Run ${Ui.code(sync)} to install the selected imports and let arc manage them.`);
+    const sync = `arc sync${options.global ? " -g" : ""}`;
+    Ui.hint(
+      `Run ${Ui.code(sync)} to apply the selected imports. Use ${Ui.code("--force")} to replace unmanaged entries if sync reports a conflict.`
+    );
   }
 }
 

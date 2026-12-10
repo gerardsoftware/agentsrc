@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
-import { cp, lstat, mkdir, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { OperationError } from "#errors.ts";
 import type { HarnessSkill, SkillOperations } from "#harness/registry.ts";
+import { collectSkillFiles, isInside } from "#lock/hash.ts";
+import type { SkillFile } from "#lock/hash.ts";
 import { skillsDir } from "#scope.ts";
 import type { Scope } from "#scope.ts";
 import { readText } from "#util/read-text.ts";
@@ -38,29 +40,39 @@ export async function findSkillDir(dir: string, name: string) {
 
 /**
  * The skills operations for a harness that has its own skill directory. A skill is a relative
- * link to the canonical copy, or a copy when the skill asks for one or linking fails.
+ * link to its source directory, or a copy when the skill asks for one or linking fails.
  */
 export function createLinkedSkills(getDir: (scope: Scope) => string): SkillOperations {
   return {
     directory: getDir,
     async add(scope, skill) {
       const target = path.join(getDir(scope), skill.name);
+
+      if (path.relative(target, skill.dir) === "") {
+        return;
+      }
+
+      const canonical = path.join(skillsDir(scope), skill.name);
       const existing = await findSkillDir(getDir(scope), skill.name);
 
-      if (existing !== undefined && !skill.force && !(await isOwnedSkill(target, skill.dir))) {
+      if (
+        existing !== undefined &&
+        !skill.force &&
+        !(await isManagedSkillTarget(target, skill.dir, canonical, skill.previousDirs))
+      ) {
         throw new OperationError(
           `Cannot replace unmanaged skill ${target}. Use --force to take it over.`
         );
       }
-
-      await mkdir(path.dirname(target), { recursive: true });
-      await rm(target, { force: true, recursive: true });
 
       if (skill.copy) {
         await copySkill(skill.dir, target);
 
         return;
       }
+
+      await mkdir(path.dirname(target), { recursive: true });
+      await rm(target, { force: true, recursive: true });
 
       try {
         await linkDirectory(skill.dir, target);
@@ -74,16 +86,43 @@ export function createLinkedSkills(getDir: (scope: Scope) => string): SkillOpera
 
     list: (scope) => listSkillDirs(getDir(scope)),
 
-    async remove(scope, name) {
+    async remove(scope, name, source, previousSources) {
       const target = path.join(getDir(scope), name);
+
+      if (source !== undefined && path.relative(target, source) === "") {
+        return;
+      }
+
       const canonical = path.join(skillsDir(scope), name);
 
-      if (await isOwnedSkill(target, canonical)) {
+      if (await isManagedSkillTarget(target, source ?? canonical, canonical, previousSources)) {
         // `rm` on a link removes the link, not its target.
         await rm(target, { force: true, recursive: true });
       }
     },
   };
+}
+
+/** An older installation may still point to the shared directory. */
+export async function isManagedSkillTarget(
+  target: string,
+  source: string,
+  canonical: string,
+  previousSources: readonly string[] = []
+) {
+  if (await isOwnedSkill(target, source)) {
+    return true;
+  }
+
+  const otherSources = new Set([canonical, ...previousSources]);
+
+  const owned = await Promise.all(
+    [...otherSources].map(async (dir) =>
+      path.relative(target, dir) === "" ? false : await isOwnedSkill(target, dir)
+    )
+  );
+
+  return owned.includes(true);
 }
 
 /** Ownership survives edits to a copy, and dangling links can still be identified. */
@@ -118,9 +157,34 @@ export async function isOwnedSkill(target: string, canonical: string) {
 }
 
 async function copySkill(source: string, target: string) {
-  await cp(source, target, { recursive: true });
+  await writeSkillDirectory(target, await collectSkillFiles(source));
   // skills.sh excludes metadata.json from content hashes and copied source files.
   await writeFile(path.join(target, "metadata.json"), ownershipMarker(target, source));
+}
+
+/** Validate paths before replacing the destination with the prepared skill files. */
+export async function writeSkillDirectory(target: string, files: SkillFile[]) {
+  const destinations = files.map((file) => {
+    const destination = path.resolve(target, file.path);
+
+    if (!isInside(target, destination)) {
+      throw new OperationError(`The file ${file.path} resolves outside ${target}.`);
+    }
+
+    return { destination, file };
+  });
+
+  await rm(target, { force: true, recursive: true });
+  await mkdir(target, { recursive: true });
+
+  await Promise.all(
+    destinations.map(async ({ destination, file }) => {
+      await mkdir(path.dirname(destination), { recursive: true });
+      await writeFile(destination, file.content);
+      // Set the mode after writing so the umask does not change it.
+      await chmod(destination, file.mode);
+    })
+  );
 }
 
 function ownershipMarker(target: string, canonical: string) {

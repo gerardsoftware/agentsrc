@@ -230,6 +230,36 @@ test("removing a local skill deletes its files and gives its paths back to Git",
   expect(await getPublishable(sandbox)).toContain(".agents/skills/alpha/SKILL.md");
 });
 
+test("removing an in-place local skill releases its Git exclusion and preserves the source", async () => {
+  const sandbox = await createCheckout('agents = ["claude-code"]\n');
+  const source = ".agents/skills/alpha/SKILL.md";
+  await writeFiles(sandbox.project, { [source]: Alpha });
+
+  await expectSuccess(sandbox.agents(["skills", "add", "./.agents/skills/alpha", "--local"]));
+  expect(await getPublishable(sandbox)).not.toContain(source);
+
+  await expectSuccess(sandbox.agents(["skills", "remove", "--local", "alpha"]));
+  expect(await getPublishable(sandbox)).toContain(source);
+  expect(await readFileText(sandbox.project, source)).toBe(Alpha);
+});
+
+test("changing a local skill source releases the former source's Git exclusion", async () => {
+  const sandbox = await createCheckout('agents = ["claude-code"]\n');
+  const source = ".claude/skills/alpha/SKILL.md";
+  await writeFiles(sandbox.project, { [source]: Alpha });
+
+  await expectSuccess(sandbox.agents(["skills", "add", "./.claude/skills/alpha", "--local"]));
+  expect(await getPublishable(sandbox)).not.toContain(source);
+
+  await writeFiles(sandbox.project, {
+    ".agents/agents.local.toml": 'agents = ["codex"]\n[skills]\nalpha = "../vendor/alpha"\n',
+  });
+
+  await expectSuccess(sandbox.agents(["sync"]));
+  expect(await getPublishable(sandbox)).toContain(source);
+  expect(await readFileText(sandbox.project, source)).toBe(Alpha);
+});
+
 test("a local skill cannot write into a path that Git tracks or that a link redirects", async () => {
   const tracked = await createCheckout();
   await writeFiles(tracked.project, { ".agents/skills/alpha/SKILL.md": "committed\n" });
