@@ -1,5 +1,7 @@
 # Agent Instructions
 
+Use the `AGENTS_` prefix for new environment variables that configure the Arc CLI at runtime.
+
 ## Documentation Scope
 
 - Keep the README product-focused and written for users. Do not assume they build from source.

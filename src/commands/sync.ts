@@ -27,6 +27,15 @@ export const SyncCommand = defineCommand(
       .flags({ ...CommonFlagDefs, ...MutationFlagDefs, ...InstallFlagDefs })
       .action(async ({ flags }) => {
         startMutation(flags);
+
+        const syncSetting = process.env.AGENTS_SYNC ?? "";
+
+        if (["0", "false", "no"].includes(syncSetting.toLowerCase())) {
+          Ui.info(`Skipping sync because AGENTS_SYNC=${syncSetting}.`);
+
+          return;
+        }
+
         const shared = await openWorkspace(flags);
 
         if (

@@ -222,6 +222,10 @@ For skill lock files and installed copies, see
 
 ## CI
 
+Set `AGENTS_SYNC` to `0`, `false`, or `no` to skip `arc sync` and its frozen check in a CI job. The
+command exits successfully without reading the manifest or changing files. Use `1`, `true`, or `yes`
+to run sync normally. Values are case-insensitive.
+
 When `CI` is set, `sync` and `install` without a source use frozen mode. You can request it
 explicitly:
 
