@@ -1,5 +1,23 @@
 # agentsrc
 
+## 0.8.0
+
+### Minor Changes
+
+- 5e7bc76: Use `--local` with `--global` to manage skills and MCP servers in
+  `~/.agents/agents.local.toml`.
+- 4bc0638: Set `AGENTS_SYNC` to `0`, `false`, or `no` to skip `arc sync` in CI or a shared setup
+  script. Values are case-insensitive.
+
+### Patch Changes
+
+- d54a6e9: When `arc skills add` finds a selected skill in the manifest, choose which existing
+  entries to replace. New skills are still added. Use `--yes` to skip existing entries or `--force`
+  to replace them without a prompt.
+- 2dcbe1c: `arc sync` uses local skills already in a project or global installation directory as the
+  source for links and copies. agentsrc keeps the source directory when you sync or remove the
+  skill.
+
 ## 0.7.0
 
 ### Minor Changes
