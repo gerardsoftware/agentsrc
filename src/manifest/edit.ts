@@ -1,13 +1,16 @@
 import { unlink } from "node:fs/promises";
 
-import { UsageError } from "#errors.ts";
+import { OperationError, UsageError } from "#errors.ts";
+import { resolveLayers } from "#manifest/extends.ts";
 import { parseManifest } from "#manifest/load.ts";
+import { mergeLayers } from "#manifest/merge.ts";
 import type { McpEntry, SkillEntry } from "#manifest/schema.ts";
 import { writeFileAtomic } from "#util/atomic-write.ts";
 import { isTable } from "#util/config-value.ts";
 import type { ConfigValue } from "#util/config-value.ts";
 import { readText } from "#util/read-text.ts";
 import { parseToml, removeTomlValue, setTomlValue } from "#util/toml-edit.ts";
+import type { Workspace } from "#workspace.ts";
 
 /** The two tables of the manifest that hold named entries. */
 export type EntryTable = "skills" | "mcp";
@@ -86,55 +89,65 @@ export async function prepareManifestEntries(
 
 export type ManifestChange = Awaited<ReturnType<typeof prepareManifestEntries>>;
 
+/** Remove own declarations and mask any parent entries that would otherwise reappear. */
+export async function prepareManifestRemoval(
+  workspace: Pick<Workspace, "manifestFile" | "remoteHashes">,
+  table: EntryTable,
+  names: string[]
+): Promise<ManifestChange> {
+  const { manifestFile: file, remoteHashes } = workspace;
+  const original = await readText(file);
+  const { layers } = await resolveLayers(file, remoteHashes, "lock");
+  const inherited = mergeLayers(layers.slice(0, -1))[table];
+  let text = original ?? "";
+
+  for (const name of new Set(names)) {
+    if (hasEntry(text, file, table, name)) {
+      text = removeTomlValue(text, [table, name]);
+    }
+
+    if (Object.hasOwn(inherited, name)) {
+      text = setTomlValue(text, [table, name], false, { sectionDepth: SectionDepth[table] });
+    }
+  }
+
+  parseManifest(text, { kind: "file", path: file });
+
+  return { file, original, text, replaced: new Set(), skipped: new Set() };
+}
+
 /** Commits a prepared edit; a failed apply restores the original manifest. */
-export async function commitManifestChange(change: ManifestChange, apply: () => Promise<void>) {
+export async function commitManifestChange(
+  workspace: Workspace,
+  change: ManifestChange,
+  apply: () => Promise<void>
+) {
+  if ((await readText(change.file)) !== change.original) {
+    throw new OperationError(`${change.file} changed during this command. Run the command again.`);
+  }
+
   await writeFileAtomic(change.file, change.text);
 
   try {
     await apply();
   } catch (error) {
-    await (change.original === undefined
+    // A partial first install can leave managed entries in the lock. Keep an empty shared
+    // manifest so a retry can adopt them or sync can remove them.
+    const { lock, scope } = workspace;
+    const hasManagedEntries = lock.skills.length > 0 || Object.keys(lock.mcp).length > 0;
+
+    await (change.original === undefined && (scope.local || !hasManagedEntries)
       ? unlink(change.file)
-      : writeFileAtomic(change.file, change.original));
+      : writeFileAtomic(change.file, change.original ?? ""));
 
     throw error;
   }
-}
-
-/** Writes `name = false`, which removes an entry that an extended manifest declares. */
-export async function disableManifestEntry(file: string, table: EntryTable, name: string) {
-  const text = (await readText(file)) ?? "";
-  await writeEntry(file, text, table, name, false);
-}
-
-/** Deletes an entry from the manifest at `file`. Returns false when it had no such entry. */
-export async function removeManifestEntry(file: string, table: EntryTable, name: string) {
-  const text = await readText(file);
-
-  if (text === undefined || !hasEntry(text, file, table, name)) {
-    return false;
-  }
-
-  await writeFileAtomic(file, removeTomlValue(text, [table, name]));
-
-  return true;
 }
 
 function hasEntry(text: string, file: string, table: EntryTable, name: string) {
   const entries = parseToml(text, file)[table];
 
   return isTable(entries) && entries[name] !== undefined;
-}
-
-async function writeEntry(
-  file: string,
-  text: string,
-  table: EntryTable,
-  name: string,
-  value: ConfigValue
-) {
-  const sectionDepth = SectionDepth[table];
-  await writeFileAtomic(file, setTomlValue(text, [table, name], value, { sectionDepth }));
 }
 
 function toTomlValue(table: EntryTable, entry: SkillEntry | McpEntry): ConfigValue {

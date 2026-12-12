@@ -2,7 +2,7 @@ import { defineCommand } from "@crustjs/core";
 
 import { createAddCommand } from "#commands/mcp/add.ts";
 import { AuthCommand } from "#commands/mcp/auth.ts";
-import { InstallCommand } from "#commands/mcp/install.ts";
+import { createInstallCommand } from "#commands/mcp/install.ts";
 import { ListCommand } from "#commands/mcp/list.ts";
 import { RemoveCommand } from "#commands/mcp/remove.ts";
 import { UpdateCommand } from "#commands/mcp/update.ts";
@@ -13,7 +13,7 @@ export function createMcpCommand(argv: string[]) {
 
   return defineCommand("mcp", { description: "Manage MCP servers" }, (command) =>
     command.add(
-      InstallCommand,
+      createInstallCommand(tail),
       createAddCommand(tail),
       AuthCommand,
       UpdateCommand,

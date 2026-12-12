@@ -23,27 +23,41 @@ export async function runCli(argv: string[]) {
 
   // Crust reports every failure as exit code 1. This hook sees the error first, so the CLI can
   // tell invalid usage apart. Let Crust render its own parse errors and suggestions.
-  const exitCode = defineExtension(defineExtensionId("agentsrc/exit-code")).onError((failure) => {
-    isUsageFailure =
-      failure instanceof UsageError ||
-      (failure instanceof CrustError && UsageErrorCodes.has(failure.code));
+  const exitCode = defineExtension(defineExtensionId("agentsrc/exit-code")).onError(
+    (failure, context) => {
+      isUsageFailure =
+        failure instanceof UsageError ||
+        (failure instanceof CrustError && UsageErrorCodes.has(failure.code));
 
-    const message = failure instanceof Error ? failure.message : String(failure);
+      const message = failure instanceof Error ? failure.message : String(failure);
 
-    if (Ui.finishChanges(message)) {
-      return true;
+      if (failure instanceof CrustError && hasFlag(argv, "json")) {
+        const [, command, action] = context.commandPath;
+
+        if (command === "usage") {
+          reportUsageError(action, message);
+
+          return true;
+        }
+
+        Ui.configureLedger(hasFlag(argv, "dry-run"), true, false);
+      }
+
+      if (Ui.finishChanges(message)) {
+        return true;
+      }
+
+      if (failure instanceof ReportedError) {
+        return true;
+      }
+
+      if (failure instanceof Error && !(failure instanceof CrustError)) {
+        Ui.error(failure.message);
+
+        return true;
+      }
     }
-
-    if (failure instanceof ReportedError) {
-      return true;
-    }
-
-    if (failure instanceof Error && !(failure instanceof CrustError)) {
-      Ui.error(failure.message);
-
-      return true;
-    }
-  });
+  );
 
   const app = new Crust("arc", {
     description: "Install agent skills and MCP servers from one manifest into every AI harness",
@@ -60,4 +74,20 @@ export async function runCli(argv: string[]) {
   });
 
   return isUsageFailure ? UsageExitCode : code;
+}
+
+/** Parse failures have no validated flags. Exclude arguments passed to a server command. */
+function hasFlag(argv: string[], name: string) {
+  const end = argv.indexOf("--");
+  const flags = end === -1 ? argv : argv.slice(0, end);
+
+  return flags.lastIndexOf(`--${name}`) > flags.lastIndexOf(`--no-${name}`);
+}
+
+function reportUsageError(action: string | undefined, message: string) {
+  if (action === "reset") {
+    Ui.json({ success: false, outcome: "error", requestId: null, errors: [message] });
+  } else {
+    Ui.json({ providers: [], errors: [{ provider: null, message }] });
+  }
 }

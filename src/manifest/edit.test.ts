@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 
-import { addManifestEntry, disableManifestEntry, removeManifestEntry } from "#manifest/edit.ts";
+import { addManifestEntry, prepareManifestRemoval } from "#manifest/edit.ts";
 import { createTempDir, readFileText, writeFiles } from "#test/support/temp.ts";
 
 const Existing = `# team manifest\n[skills]\n# pinned\npdf = { source = "anthropics/skills", ref = "v1" }\n\n[mcp.linear]\nurl = "https://mcp.linear.app/mcp"\n`;
@@ -56,24 +56,31 @@ test("force replaces the whole entry, with no field left from the old one", asyn
   expect(text).toContain("# team manifest");
 });
 
-test("remove deletes an own entry and reports false for an absent one", async () => {
+test("batch removal drops own entries and ignores absent names without writing", async () => {
   const { file, root } = await createManifest(Existing);
+  const workspace = { manifestFile: file, remoteHashes: {} };
+  const change = await prepareManifestRemoval(workspace, "mcp", ["linear", "absent"]);
 
-  expect(await removeManifestEntry(file, "mcp", "linear")).toBe(true);
-  expect(await removeManifestEntry(file, "mcp", "absent")).toBe(false);
-  expect(await readFileText(root, ".agents/agents.toml")).toBe(
+  expect(change.text).toBe(
     `# team manifest\n[skills]\n# pinned\npdf = { source = "anthropics/skills", ref = "v1" }\n`
   );
+  expect(await readFileText(root, ".agents/agents.toml")).toBe(Existing);
 });
 
-test("disable writes false for an entry that only an extended manifest declares", async () => {
-  const { file, root } = await createManifest(Existing);
+test("batch removal masks inherited entries and overrides that would reveal a parent", async () => {
+  const { file, root } = await createManifest(`extends = ["./base.toml"]\n${Existing}`);
+  const workspace = { manifestFile: file, remoteHashes: {} };
 
-  await disableManifestEntry(file, "skills", "legacy");
-  await disableManifestEntry(file, "mcp", "context7");
+  await writeFiles(root, {
+    ".agents/base.toml":
+      '[skills]\nlegacy = "team/skills"\npdf = "team/pdf"\n[mcp.context7]\ncommand = "db"\n',
+  });
 
-  const text = await readFileText(root, ".agents/agents.toml");
-  expect(text).toContain("legacy = false");
-  expect(text).toContain("context7 = false");
-  expect(text).toContain("[mcp.linear]");
+  const skills = await prepareManifestRemoval(workspace, "skills", ["legacy", "pdf"]);
+  const servers = await prepareManifestRemoval(workspace, "mcp", ["context7"]);
+
+  expect(skills.text).toContain("legacy = false");
+  expect(skills.text).toContain("pdf = false");
+  expect(servers.text).toContain("context7 = false");
+  expect(servers.text).toContain("[mcp.linear]");
 });

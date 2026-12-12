@@ -12,13 +12,14 @@ import {
 } from "#commands/flags.ts";
 import { installServers } from "#mcp/index.ts";
 import { hasEntry } from "#scope.ts";
-import { installSkills } from "#skills/index.ts";
+import { withSkillInstalls } from "#skills/index.ts";
 import { Ui } from "#ui.ts";
-import { hasLocalLayer, withLocalState } from "#workspace.ts";
+import { hasLocalLayer } from "#workspace.ts";
 
 export const SyncCommand = defineCommand(
   "sync",
   {
+    aliases: ["install"],
     description:
       "Install skills, then MCP servers, from the manifest. Includes the local manifest.",
   },
@@ -51,7 +52,7 @@ export const SyncCommand = defineCommand(
         const options = { force: flags.force ?? false };
 
         // No other run changes the local layer between the preflight and the steps it checked.
-        await withLocalState(shared, async () => {
+        await withSkillInstalls(shared, async (installSkills) => {
           await pruneLocalLayer(shared, { mcp: true, skills: true });
           const removedSkills = await installSkills(shared, options);
           // A local server that cannot be written stops the run before the shared one is removed.

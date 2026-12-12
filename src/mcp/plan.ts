@@ -51,7 +51,7 @@ export interface PlanOptions {
   /** Rewrite every entry, and replace unmanaged servers of the same name. */
   force: boolean;
   /** Package entries to move to the newest version in range. */
-  update: "none" | "all" | string[];
+  update?: ReadonlySet<string>;
   /**
    * Resolve a package version that the lock does not pin. `list` turns this off so it needs no
    * network; an unpinned package is then reported as `missing`.
@@ -67,11 +67,14 @@ export interface PlanOptions {
  * harness cannot express stops the command before any file changes.
  */
 export async function planServers(workspace: Workspace, options: PlanOptions): Promise<Plan> {
-  const declared = Object.entries(workspace.manifest.mcp);
+  const declared = Object.entries(workspace.manifest.mcp).filter(
+    ([name]) => options.update === undefined || options.update.has(name)
+  );
+
   const active = await getActiveAdapters(workspace);
   const acting = getActingAdapters(workspace, active);
   const actions: Action[] = [];
-  const locked: Record<string, LockedServer> = {};
+  const locked: Record<string, LockedServer> = options.update ? { ...workspace.lock.mcp } : {};
   const rows: ServerRow[] = [];
   const clashes: string[] = [];
   let hasTargets = false;
@@ -124,7 +127,7 @@ export async function planServers(workspace: Workspace, options: PlanOptions): P
     rows.push(result);
   }
 
-  const cleanup = await planCleanup(workspace, acting, active);
+  const cleanup = await planCleanup(workspace, acting, active, options.update);
   const untracked = await findUntracked(workspace, acting);
 
   // A limited cleanup must retain ownership while another harness still holds the server.
@@ -279,7 +282,7 @@ async function lockEntry(
   }
 
   const previous = workspace.lock.mcp[name];
-  const isUpdated = options.update === "all" || options.update.includes(name);
+  const isUpdated = options.update?.has(name);
 
   const canKeep =
     !isUpdated &&
@@ -397,7 +400,8 @@ function summarize(statuses: Status[]): Status {
 async function planCleanup(
   workspace: Workspace,
   acting: Adapter[],
-  active: Adapter[]
+  active: Adapter[],
+  update?: ReadonlySet<string>
 ): Promise<{ actions: Action[]; staleClaims: { adapter: Adapter; name: string }[] }> {
   const actions: Action[] = [];
   const staleClaims: { adapter: Adapter; name: string }[] = [];
@@ -408,6 +412,10 @@ async function planCleanup(
     const present = new Set(servers.map((server) => server.name));
 
     for (const server of servers) {
+      if (update && !update.has(server.name)) {
+        continue;
+      }
+
       // oxlint-disable-next-line no-await-in-loop
       const isManaged = await isAdapterManaged(workspace, adapter, server.name);
       const declared = workspace.manifest.mcp[server.name];
@@ -424,7 +432,7 @@ async function planCleanup(
       const managed = await adapter.mcp.listManaged(workspace.scope);
 
       for (const name of managed) {
-        if (present.has(name) || isPeerServer(workspace, name)) {
+        if ((update && !update.has(name)) || present.has(name) || isPeerServer(workspace, name)) {
           continue;
         }
 

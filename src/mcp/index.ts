@@ -7,8 +7,7 @@ import { assertExcludable, excludeLocalPaths } from "#local/git.ts";
 import {
   commitManifestChange,
   prepareManifestEntries,
-  disableManifestEntry,
-  removeManifestEntry,
+  prepareManifestRemoval,
 } from "#manifest/edit.ts";
 import type { ManifestChange } from "#manifest/edit.ts";
 import { applyActions } from "#mcp/apply.ts";
@@ -20,19 +19,13 @@ import { agentsLockPath, skillsLockPath } from "#scope.ts";
 import { Ui } from "#ui.ts";
 import type { ListItem } from "#ui.ts";
 import type { ConfigTable } from "#util/config-value.ts";
-import {
-  assertOwnNames,
-  describePeerName,
-  reloadWorkspace,
-  saveLock,
-  withLocalState,
-} from "#workspace.ts";
+import { assertOwnNames, describePeerName, saveLock, withLocalState } from "#workspace.ts";
 import type { Workspace } from "#workspace.ts";
 
 /** Makes every harness config match the manifest. */
 export async function installServers(workspace: Workspace, options: { force: boolean }) {
   await withLocalState(workspace, async () => {
-    await install(workspace, { force: options.force, resolve: true, update: "none" });
+    await install(workspace, { force: options.force, resolve: true });
   });
 }
 
@@ -78,7 +71,7 @@ async function addToManifest(
     },
   };
 
-  await install(candidate, { force: options.force, resolve: true, update: "none" }, change);
+  await install(candidate, { force: options.force, resolve: true }, change);
 }
 
 /** Moves package entries to the newest version their range allows. Never edits the manifest. */
@@ -89,24 +82,30 @@ export async function updateServers(workspace: Workspace, names: string[]) {
 }
 
 async function runUpdate(workspace: Workspace, names: string[]) {
-  const unknown = names.filter((name) => !(name in workspace.manifest.mcp));
+  const unknown = names.filter((name) => !Object.hasOwn(workspace.manifest.mcp, name));
 
   if (unknown.length > 0) {
     throw unknownServers(workspace, unknown);
   }
 
-  const update = names.length > 0 ? names : "all";
-  await install(workspace, { force: false, resolve: true, update });
+  const selected = names.length > 0 ? names : Object.keys(workspace.manifest.mcp);
 
-  const unversioned = names.filter((name) => {
-    const entry = workspace.manifest.mcp[name]?.entry;
+  const update = new Set(
+    selected.filter((name) => {
+      const entry = workspace.manifest.mcp[name]?.entry;
 
-    return entry !== undefined && !("package" in entry);
-  });
+      return entry !== undefined && "package" in entry;
+    })
+  );
 
-  if (unversioned.length > 0 && unversioned.length === names.length) {
+  if (update.size === 0) {
+    Ui.trackChanges(workspace.flags.dryRun);
     Ui.noChanges("Only MCP servers from a package have versions to update.");
+
+    return;
   }
+
+  await install(workspace, { force: false, resolve: true, update });
 }
 
 /**
@@ -229,7 +228,6 @@ async function listRows(workspace: Workspace) {
   const plan = await planServers(workspace, {
     force: false,
     resolve: false,
-    update: "none",
     reportUnsupported: true,
   });
 
@@ -244,7 +242,7 @@ export async function removeServers(workspace: Workspace, names: string[]) {
 }
 
 async function runRemove(workspace: Workspace, names: string[]) {
-  const unknown = names.filter((name) => !(name in workspace.manifest.mcp));
+  const unknown = names.filter((name) => !Object.hasOwn(workspace.manifest.mcp, name));
 
   if (unknown.length > 0) {
     throw unknownServers(workspace, unknown);
@@ -256,44 +254,8 @@ async function runRemove(workspace: Workspace, names: string[]) {
 
   const candidate = { ...workspace, manifest: { ...workspace.manifest, mcp } };
 
-  if (workspace.flags.dryRun) {
-    await install(candidate, { force: false, resolve: true, update: "none" }, undefined, {
-      workspace,
-      names,
-    });
-
-    return;
-  }
-
-  // Plan before editing the manifest so scope or local-harness refusals leave it intact.
-  const preflight = await planServers(candidate, { force: false, resolve: false, update: "none" });
-
-  if (workspace.scope.local) {
-    await prepareAdapters(candidate, preflight.actions);
-  }
-
-  for (const name of names) {
-    // Each edit rewrites the manifest, so the edits must run in order.
-    // oxlint-disable-next-line no-await-in-loop
-    await removeFromManifest(workspace, name);
-  }
-
-  const reloaded = await reloadWorkspace(workspace);
-  await install(reloaded, { force: false, resolve: true, update: "none" }, undefined, {
-    workspace,
-    names,
-  });
-}
-
-async function removeFromManifest(workspace: Workspace, name: string) {
-  const isRemoved = await removeManifestEntry(workspace.manifestFile, "mcp", name);
-  const reloaded = await reloadWorkspace(workspace);
-  const isInherited = name in reloaded.manifest.mcp;
-
-  // An extended manifest still declares it, so this manifest must turn it off.
-  if (!isRemoved || isInherited) {
-    await disableManifestEntry(workspace.manifestFile, "mcp", name);
-  }
+  const change = await prepareManifestRemoval(workspace, "mcp", names);
+  await install(candidate, { force: false, resolve: true }, change, { workspace, names });
 }
 
 async function install(
@@ -312,7 +274,7 @@ async function install(
     await excludeLocalFiles(workspace);
   }
 
-  const declared = Object.keys(workspace.manifest.mcp);
+  const declared = options.update ? [...options.update] : Object.keys(workspace.manifest.mcp);
   Ui.describeInventory("mcp", declared);
   const hasDeclared = declared.length > 0;
 
@@ -372,7 +334,7 @@ async function install(
     await saveLock(workspace, { ...workspace.lock, mcp: plan.locked });
   };
 
-  await (change === undefined ? apply() : commitManifestChange(change, apply));
+  await (change === undefined ? apply() : commitManifestChange(workspace, change, apply));
 }
 
 /**
@@ -407,7 +369,7 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
     peer: undefined,
   };
 
-  const plan = await planServers(candidate, { force: false, resolve: false, update: "none" });
+  const plan = await planServers(candidate, { force: false, resolve: false });
   const staleNames = new Set(stale);
 
   const actions = plan.actions.filter(

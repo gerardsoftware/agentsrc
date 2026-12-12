@@ -12,8 +12,7 @@ import {
 } from "#commands/flags.ts";
 import { AddSkillFlagDefs, toAddOptions } from "#commands/skills/add.ts";
 import { UsageError } from "#errors.ts";
-import { addSkills, installSkills } from "#skills/index.ts";
-import { withLocalState } from "#workspace.ts";
+import { addSkills, withSkillInstalls } from "#skills/index.ts";
 
 export const InstallCommand = defineCommand(
   "install",
@@ -41,6 +40,10 @@ export const InstallCommand = defineCommand(
         }
 
         if (args.source === undefined) {
+          if (flags.list || flags.skill !== undefined || flags.rename !== undefined || flags.copy) {
+            throw new UsageError("--list, --skill, --rename and --copy need a skill source.");
+          }
+
           if (flags.local === true) {
             throw new UsageError(
               "--local needs a source. Without one, install applies both manifests in the selected scope."
@@ -51,7 +54,7 @@ export const InstallCommand = defineCommand(
           const shared = await openWorkspace(flags);
 
           // No other run changes the local layer between the steps.
-          await withLocalState(shared, async () => {
+          await withSkillInstalls(shared, async (installSkills) => {
             await pruneLocalLayer(shared, { mcp: false, skills: true });
             const removedSkills = await installSkills(shared, options);
             const local = await openLocalLayer(shared, removedSkills);
@@ -64,7 +67,11 @@ export const InstallCommand = defineCommand(
           return;
         }
 
-        // Adding edits the manifest, so it is never a frozen run.
+        if (flags["frozen-lockfile"]) {
+          throw new UsageError("--frozen-lockfile cannot be used when adding a skill source.");
+        }
+
+        // A source selects the add command, even in CI.
         const workspace = await openWorkspace({ ...flags, "frozen-lockfile": false });
         await addSkills(workspace, args.source, toAddOptions(flags));
       })

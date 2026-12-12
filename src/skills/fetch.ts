@@ -35,7 +35,11 @@ const AllowedGitProtocols = "https:http:ssh:git:file";
  * Fetches a source into a temporary directory. A Git source is cloned at `ref` (a branch, a tag
  * or a full commit SHA), or at its default branch when `ref` is unset.
  */
-export async function fetchSource(parsed: ParsedSource, ref: string | undefined) {
+export async function fetchSource(
+  parsed: ParsedSource,
+  ref: string | undefined,
+  signal?: AbortSignal
+) {
   if (parsed.type === "local") {
     if (!existsSync(parsed.url)) {
       const shown = displayPath(parsed.url);
@@ -48,14 +52,14 @@ export async function fetchSource(parsed: ParsedSource, ref: string | undefined)
   }
 
   if (parsed.type === "download" || parsed.type === "well-known") {
-    return await downloadSource(parsed.url);
+    return await downloadSource(parsed.url, signal);
   }
 
-  return await cloneSource(parsed.url, ref);
+  return await cloneSource(parsed.url, ref, signal);
 }
 
 /** Fetches each source and ref once per command, and removes every fetch at the end. */
-export function createSourceCache() {
+export function createSourceCache(signal?: AbortSignal) {
   const fetches = new Map<string, Promise<FetchedSource>>();
 
   return {
@@ -69,7 +73,7 @@ export function createSourceCache() {
 
     fetch(parsed: ParsedSource, ref: string | undefined) {
       const key = JSON.stringify([parsed.type, parsed.url, ref ?? ""]);
-      const pending = fetches.get(key) ?? fetchSource(parsed, ref);
+      const pending = fetches.get(key) ?? fetchSource(parsed, ref, signal);
       fetches.set(key, pending);
 
       return pending;
@@ -96,18 +100,22 @@ const GitConfig = [
   "core.longpaths=true",
 ];
 
-async function cloneSource(url: string, ref: string | undefined): Promise<FetchedSource> {
+async function cloneSource(
+  url: string,
+  ref: string | undefined,
+  signal?: AbortSignal
+): Promise<FetchedSource> {
   if (/^ext::/iu.test(url)) {
     throw new OperationError(`The Git transport "ext::" is not supported: ${url}`);
   }
 
   const dir = await mkdtemp(path.join(tmpdir(), "agentsrc-git-"));
-  const dispose = () => rm(dir, { force: true, recursive: true });
-  const cloned = await cloneInto(url, dir, ref);
+  const dispose = () => rm(dir, { force: true, maxRetries: 3, recursive: true });
+  const cloned = await cloneInto(url, dir, ref, signal);
   const sshUrl = getGitHubSshUrl(url);
   // An HTTPS login is missing for GitHub. The user's SSH key may still have access.
   const canRetryOverSsh = !cloned.isOk && isAuthFailure(cloned.output) && sshUrl !== undefined;
-  const result = canRetryOverSsh ? await cloneOverSsh(sshUrl, dir, ref, cloned) : cloned;
+  const result = canRetryOverSsh ? await cloneOverSsh(sshUrl, dir, ref, cloned, signal) : cloned;
 
   if (!result.isOk) {
     await dispose();
@@ -122,17 +130,23 @@ async function cloneOverSsh(
   sshUrl: string,
   dir: string,
   ref: string | undefined,
-  first: GitResult
+  first: GitResult,
+  signal?: AbortSignal
 ) {
   await resetDir(dir);
-  const result = await cloneInto(sshUrl, dir, ref);
+  const result = await cloneInto(sshUrl, dir, ref, signal);
 
   return result.isOk ? result : first;
 }
 
-async function cloneInto(url: string, dir: string, ref: string | undefined): Promise<GitResult> {
+async function cloneInto(
+  url: string,
+  dir: string,
+  ref: string | undefined,
+  signal?: AbortSignal
+): Promise<GitResult> {
   const branch = ref === undefined ? [] : ["--branch", ref];
-  const cloned = await git(["clone", "--depth", "1", ...branch, "--", url, dir]);
+  const cloned = await git(["clone", "--depth", "1", ...branch, "--", url, dir], signal);
 
   // `--branch` takes only a branch or a tag, so a commit SHA is fetched on its own.
   const isMissingSha =
@@ -144,16 +158,14 @@ async function cloneInto(url: string, dir: string, ref: string | undefined): Pro
     return result;
   }
 
-  const submodules = await git([
-    "-C",
-    dir,
-    "submodule",
-    "update",
-    "--init",
-    "--recursive",
-    "--depth",
-    "1",
-  ]);
+  const submodules = await git(
+    ["-C", dir, "submodule", "update", "--init", "--recursive", "--depth", "1"],
+    signal
+  );
+
+  if (signal?.aborted) {
+    return { isOk: false, output: "Update check timed out." };
+  }
 
   if (!submodules.isOk) {
     Ui.warn(`Could not fetch the Git submodules of ${url}. Its skills may be incomplete.`);
@@ -186,10 +198,21 @@ async function fetchCommit(url: string, dir: string, sha: string): Promise<GitRe
   return await git(["-C", dir, "checkout", "--quiet", "FETCH_HEAD"]);
 }
 
-async function git(args: string[]): Promise<GitResult> {
+export async function getCheckoutCommit(dir: string) {
+  const result = await git(["-C", dir, "rev-parse", "HEAD"]);
+
+  if (!result.isOk || !isCommitSha(result.stdout.trim())) {
+    throw new OperationError("Could not resolve the upstream commit.");
+  }
+
+  return result.stdout.trim();
+}
+
+async function git(args: string[], signal?: AbortSignal): Promise<GitResult> {
   try {
     const { stdout } = await run("git", [...GitConfig, ...args], {
       env: getGitEnv(),
+      signal,
       maxBuffer: 16 * 1024 * 1024,
       timeout: getCloneTimeout(),
     });
@@ -207,6 +230,17 @@ async function git(args: string[]): Promise<GitResult> {
 function getGitEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    // Git hooks export the caller's repository paths. These commands operate on a separate clone.
+    GIT_DIR: undefined,
+    GIT_WORK_TREE: undefined,
+    GIT_INDEX_FILE: undefined,
+    GIT_COMMON_DIR: undefined,
+    GIT_OBJECT_DIRECTORY: undefined,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+    GIT_SHALLOW_FILE: undefined,
+    GIT_GRAFT_FILE: undefined,
+    GIT_PREFIX: undefined,
+    GIT_IMPLICIT_WORK_TREE: undefined,
     GIT_ALLOW_PROTOCOL: AllowedGitProtocols,
     GIT_LFS_SKIP_SMUDGE: "1",
     GIT_OPTIONAL_LOCKS: "0",
@@ -279,12 +313,12 @@ async function resetDir(dir: string) {
 }
 
 /** Downloads a `SKILL.md` file, or a tar, tar.gz or zip archive. */
-async function downloadSource(url: string): Promise<FetchedSource> {
+async function downloadSource(url: string, signal?: AbortSignal): Promise<FetchedSource> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentsrc-download-"));
   const dispose = () => rm(dir, { force: true, recursive: true });
 
   try {
-    const bytes = await download(url);
+    const bytes = await download(url, signal);
 
     if (isSkillMarkdown(bytes)) {
       const skillDir = path.join(dir, "skill");
@@ -305,13 +339,13 @@ async function downloadSource(url: string): Promise<FetchedSource> {
   }
 }
 
-async function download(url: string) {
+async function download(url: string, signal?: AbortSignal) {
   let response: Response;
 
   try {
     response = await fetch(url, {
       redirect: "follow",
-      signal: AbortSignal.timeout(DownloadTimeoutMs),
+      signal: signal ?? AbortSignal.timeout(DownloadTimeoutMs),
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

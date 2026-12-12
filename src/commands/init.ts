@@ -1,7 +1,8 @@
 import { defineCommand } from "@crustjs/core";
 
-import { CommonFlagDefs, parseAgents } from "#commands/flags.ts";
+import { CommonFlagDefs, JsonFlagDef, parseAgents } from "#commands/flags.ts";
 import { initialize } from "#init/index.ts";
+import { Ui } from "#ui.ts";
 
 export const InitCommand = defineCommand(
   "init",
@@ -10,6 +11,7 @@ export const InitCommand = defineCommand(
     command
       .flags({
         ...CommonFlagDefs,
+        ...JsonFlagDef,
         skill: {
           type: "string",
           multiple: true,
@@ -28,6 +30,12 @@ export const InitCommand = defineCommand(
         },
       })
       .action(async ({ flags }) => {
+        if (flags.json && flags.list) {
+          Ui.quiet();
+        } else if (flags.json) {
+          Ui.configureLedger(flags["dry-run"] ?? false, true, false);
+        }
+
         await initialize({
           global: flags.global ?? false,
           agents: parseAgents(flags.agent),

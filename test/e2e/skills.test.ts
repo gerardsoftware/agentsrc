@@ -48,6 +48,67 @@ test("Git installs keep existing content until update and do not add a commit fi
   );
 });
 
+test("install warns about stale pins and update advances only selected skills with new content", async () => {
+  const sandbox = await createProject();
+  const repo = path.join(sandbox.project, "vendor");
+  await git(repo, ["init", "--quiet"]);
+  await git(repo, ["add", "."]);
+  await git(repo, ["commit", "--quiet", "-m", "Original"]);
+  const pin = await git(repo, ["rev-parse", "HEAD"]);
+  const source = pathToFileURL(repo).href;
+  const manifest = ".agents/agents.toml";
+
+  const original = `agents = ["codex"]
+[skills]
+alpha = { source = "${source}", ref = "${pin}", path = "alpha" }
+beta = { source = "${source}", ref = "${pin}", path = "beta" }
+`;
+
+  await writeFiles(sandbox.project, {
+    [manifest]: original,
+    "vendor/alpha/SKILL.md": `${Alpha}New content\n`,
+  });
+  await git(repo, ["commit", "-am", "Update alpha"]);
+  const latest = await git(repo, ["rev-parse", "HEAD"]);
+  const install = await sandbox.agents(["install"]);
+  expect(install.code).toBe(0);
+  expect(install.stderr).toContain("Outdated skills: alpha.");
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(Alpha);
+  const unchanged = await sandbox.agents(["skills", "update", "beta", "--json"]);
+  expect(JSON.parse(unchanged.stdout).changes).toEqual([]);
+  expect(await readFileText(sandbox.project, manifest)).toBe(original);
+  const preview = await sandbox.agents(["skills", "update", "--dry-run", "--json"]);
+  expect(JSON.parse(preview.stdout).changes.map((item: { name: string }) => item.name)).toEqual([
+    "alpha",
+  ]);
+  expect(await readFileText(sandbox.project, manifest)).toBe(original);
+  // A hook runs with its own Git directory, unrelated to the skill repository.
+  await git(sandbox.project, ["init", "--quiet"]);
+  await git(sandbox.project, ["commit", "--allow-empty", "-m", "Caller"]);
+
+  const update = await sandbox.agents(["skills", "update"], {
+    GIT_DIR: path.join(sandbox.project, ".git"),
+  });
+
+  expect(update.code).toBe(0);
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(
+    `${Alpha}New content\n`
+  );
+  const pins = Bun.TOML.parse(await readFileText(sandbox.project, manifest));
+  expect(pins).toMatchObject({
+    skills: { alpha: { ref: latest, path: "alpha" }, beta: { ref: pin } },
+  });
+  const lock = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
+  expect(lock.skills.alpha.ref).toBe(latest);
+  const frozen = await sandbox.agents(["skills", "install", "--frozen-lockfile"]);
+  expect(frozen.code).toBe(0);
+  await rm(repo, { recursive: true });
+  const offline = await sandbox.agents(["skills", "install"]);
+  expect(offline.code).toBe(0);
+  expect(offline.stderr).toContain("Could not check for updates");
+  expect(offline.stderr).not.toContain("up to date");
+});
+
 test("removing inherited skills disables every name without changing the parent manifest", async () => {
   const sandbox = await createProject();
   const parent = '[skills]\nalpha = "./vendor/alpha"\nbeta = "./vendor/beta"\n';
@@ -506,3 +567,210 @@ test("force adopts an untracked skill without changing foreign non-target copies
   );
   expect(await readFileText(sandbox.project, ".claude/skills/foo/SKILL.md")).toContain("Foreign");
 });
+
+test("a first update advances a manifest pin even before agents.lock exists", async () => {
+  const sandbox = await createProject();
+  const repo = path.join(sandbox.project, "vendor");
+  await git(repo, ["init", "--quiet"]);
+  await git(repo, ["add", "."]);
+  await git(repo, ["commit", "--quiet", "-m", "Original"]);
+  const pin = await git(repo, ["rev-parse", "HEAD"]);
+  const latest = `${Alpha}Upstream\n`;
+  await writeFiles(sandbox.project, {
+    ".agents/agents.toml": `agents = ["codex"]\n[skills]\nalpha = { source = "${pathToFileURL(repo).href}", ref = "${pin}" }\n`,
+    "vendor/alpha/SKILL.md": latest,
+  });
+  await git(repo, ["commit", "-am", "Update alpha"]);
+  const head = await git(repo, ["rev-parse", "HEAD"]);
+  const result = await sandbox.agents(["skills", "update"]);
+  expect(result.code).toBe(0);
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(latest);
+  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toContain(head);
+});
+
+test("updating one skill preserves unrelated edits and ownership", async () => {
+  const sandbox = await createProject();
+  const added = await sandbox.agents(["skills", "add", "./vendor", "--skill", "*"]);
+  expect(added.code).toBe(0);
+  const edited = `${Beta}Private edits\n`;
+  const latest = `${Alpha}New content\n`;
+  await writeFiles(sandbox.project, {
+    ".agents/skills/beta/SKILL.md": edited,
+    "vendor/alpha/SKILL.md": latest,
+  });
+  const result = await sandbox.agents(["skills", "update", "alpha", "--json"]);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.stdout).changes).toMatchObject([{ name: "alpha" }]);
+  expect(await readFileText(sandbox.project, ".agents/skills/beta/SKILL.md")).toBe(edited);
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(latest);
+  const lock = JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock"));
+  expect(lock.skills).toEqual(["alpha", "beta"]);
+});
+
+test("install warns when a local source changes without replacing the installed skill", async () => {
+  const sandbox = await createProject();
+  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  expect(added.code).toBe(0);
+  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": `${Alpha}New content\n` });
+  const result = await sandbox.agents(["skills", "install"]);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("Outdated skills: alpha.");
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(Alpha);
+});
+
+test("a failed removal keeps the manifest, locks and installed skills intact", async () => {
+  const sandbox = await createProject();
+  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  expect(added.code).toBe(0);
+  const manifest = await readFileText(sandbox.project, ".agents/agents.toml");
+  await writeFiles(sandbox.project, {
+    ".agents/agents.toml": `${manifest}\nbeta = "../missing"\n`,
+  });
+  const before = await snapshotFiles(sandbox.project);
+  const result = await sandbox.agents(["skills", "remove", "alpha"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("missing");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
+});
+
+test.each(
+  [
+    ["--list"],
+    ["--copy"],
+    ["--skill", "alpha"],
+    ["--rename", "renamed"],
+    ["./vendor/alpha", "--frozen-lockfile"],
+  ].map((args) => ({ args }))
+)("invalid install flags $args cannot write any files", async ({ args }) => {
+  const sandbox = await createLocalSkillProject();
+  const before = await snapshotFiles(sandbox.project);
+  const result = await sandbox.agents(["skills", "install", ...args]);
+  expect(result.code).toBe(2);
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
+});
+
+test("a missing pinned skill blocks a named update but leaves other bulk updates available", async () => {
+  const sandbox = await createProject();
+  const repo = path.join(sandbox.project, "vendor");
+  await git(repo, ["init", "--quiet"]);
+  await git(repo, ["add", "."]);
+  await git(repo, ["commit", "--quiet", "-m", "Original"]);
+  const pin = await git(repo, ["rev-parse", "HEAD"]);
+  const source = pathToFileURL(repo).href;
+  const manifest = ".agents/agents.toml";
+
+  const original = `agents = ["claude-code"]
+[skills]
+alpha = { source = "${source}", ref = "${pin}", path = "alpha" }
+beta = { source = "${source}", ref = "${pin}", path = "beta" }
+`;
+
+  await writeFiles(sandbox.project, { [manifest]: original });
+  const install = await sandbox.agents(["skills", "install"]);
+  expect(install.code).toBe(0);
+  const before = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
+  const latest = `${Beta}Updated\n`;
+  const edited = `${Alpha}Local edits\n`;
+  await git(repo, ["rm", "-r", "alpha"]);
+  await writeFiles(sandbox.project, {
+    "vendor/beta/SKILL.md": latest,
+    ".agents/skills/alpha/SKILL.md": edited,
+  });
+  await git(repo, ["commit", "-am", "Remove alpha and update beta"]);
+  const head = await git(repo, ["rev-parse", "HEAD"]);
+  await rm(path.join(sandbox.project, ".claude/skills/alpha"), { recursive: true });
+  const named = await sandbox.agents(["skills", "update", "alpha"]);
+  expect(named.code).toBe(1);
+  expect(named.stderr).toContain("has no skill named alpha");
+  const preview = await sandbox.agents(["skills", "update", "--dry-run", "--json"]);
+  expect(preview.code).toBe(0);
+  const report = JSON.parse(preview.stdout);
+  expect(report.warnings).toContainEqual(expect.stringContaining("missing upstream: alpha"));
+  expect(report.changes.map((change: { name: string }) => change.name)).toEqual(["beta"]);
+  expect(await readFileText(sandbox.project, manifest)).toBe(original);
+  const update = await sandbox.agents(["skills", "update"]);
+  expect(update.code).toBe(0);
+  expect(update.stderr).toContain("missing upstream: alpha");
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(edited);
+  await expect(lstat(path.join(sandbox.project, ".claude/skills/alpha"))).rejects.toThrow();
+  expect(await readFileText(sandbox.project, ".agents/skills/beta/SKILL.md")).toBe(latest);
+  const after = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
+  expect(after.skills.alpha).toEqual(before.skills.alpha);
+  expect(after.skills.beta.ref).toBe(head);
+  expect(Bun.TOML.parse(await readFileText(sandbox.project, manifest))).toMatchObject({
+    skills: { alpha: { ref: pin }, beta: { ref: head } },
+  });
+  const again = await sandbox.agents(["skills", "update"]);
+  expect(again.code).toBe(0);
+  expect(again.stderr).not.toContain("up to date");
+});
+
+test("global sync checks freshness after writing MCP servers and releasing the lock", async () => {
+  const sandbox = await createSandbox();
+  const checks: boolean[] = [];
+
+  const server = Bun.serve({
+    port: 0,
+    async fetch() {
+      const locked = await Bun.file(path.join(sandbox.home, ".agentsrc.write.lock")).exists();
+      const configured = await Bun.file(path.join(sandbox.home, ".codex/config.toml")).exists();
+      checks.push(!locked && configured);
+
+      return new Response(Alpha);
+    },
+  });
+
+  try {
+    const manifest = `agents = ["codex"]\n[skills]\nalpha = "http://localhost:${server.port}/SKILL.md"\n`;
+    await writeFiles(sandbox.home, { ".agents/agents.toml": manifest });
+    const first = await sandbox.agents(["sync", "-g"]);
+    expect(first.code).toBe(0);
+    checks.length = 0;
+    await writeFiles(sandbox.home, {
+      ".agents/agents.toml": `${manifest}[mcp.db]\ncommand = "db"\n`,
+    });
+    const sync = await sandbox.agents(["sync", "-g"]);
+    expect(sync.code).toBe(0);
+    expect(checks).toEqual([true]);
+  } finally {
+    server.stop(true);
+  }
+});
+
+// The native executable does not load Node preloads.
+test.skipIf(Boolean(process.env.ARC_TEST_EXECUTABLE))(
+  "clone cleanup retries when Git writes one last file during removal",
+  async () => {
+    const sandbox = await createProject();
+    const repo = path.join(sandbox.project, "vendor");
+    await git(repo, ["init", "--quiet"]);
+    await git(repo, ["add", "."]);
+    await git(repo, ["commit", "--quiet", "-m", "Original"]);
+
+    await writeFiles(sandbox.project, {
+      "late-write.cjs": `
+const fs = require("node:fs");
+const path = require("node:path");
+const rmdir = fs.rmdir;
+let injected = false;
+fs.rmdir = function (dir, ...args) {
+  const root = String(dir);
+  if (!injected && path.basename(root).startsWith("agentsrc-git-") && !fs.readdirSync(root).length) {
+    injected = true;
+    fs.writeFileSync(path.join(root, "late-write"), "");
+    fs.writeFileSync("clone-path", root);
+  }
+  return rmdir.call(this, dir, ...args);
+};
+`,
+    });
+
+    const result = await sandbox.agents(["skills", "add", pathToFileURL(repo).href, "--list"], {
+      NODE_OPTIONS: "--require=./late-write.cjs",
+    });
+
+    const clone = await readFileText(sandbox.project, "clone-path");
+    expect(result.code).toBe(0);
+    await expect(lstat(clone)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+);

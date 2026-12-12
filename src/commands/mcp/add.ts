@@ -119,7 +119,7 @@ export function createAddCommand(tail: string[] | undefined) {
   );
 }
 
-function resolveAddInput(spec: string, rawArgs: string[], tail: string[] | undefined) {
+export function resolveAddInput(spec: string, rawArgs: string[], tail: string[] | undefined) {
   if (tail === undefined || (rawArgs.length === 0 && hasServerSourcePrefix(spec))) {
     return { spec, command: undefined };
   }
