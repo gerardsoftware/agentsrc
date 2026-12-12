@@ -171,6 +171,7 @@ export function createClaudeUsage(
 ): UsageSource {
   return {
     provider: "claude",
+    supportsResets: true,
     async connect() {
       const credentials = await readCredentials(directory(), configFile());
 
