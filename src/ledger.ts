@@ -6,7 +6,7 @@ import { describeHarnesses } from "#harness/ids.ts";
 
 /** One thing a command changed, or would change in a dry run. */
 export interface Change {
-  kind: "skill" | "mcp" | "lock";
+  kind: "skill" | "mcp" | "lock" | "manifest";
   action: "add" | "update" | "reinstall" | "restore" | "remove" | "change";
   name: string;
   /** The source, such as `owner/repo` or a URL. `--json` keeps it; the terminal shows it in `--verbose`. */
@@ -34,10 +34,11 @@ type Kind = Change["kind"];
 
 type Action = Change["action"];
 
-const KindOrder: Kind[] = ["lock", "skill", "mcp"];
+const KindOrder: Kind[] = ["manifest", "lock", "skill", "mcp"];
 const ActionOrder: Action[] = ["add", "update", "reinstall", "restore", "change", "remove"];
 
 const Nouns = {
+  manifest: ["manifest", "manifests"],
   lock: ["lockfile", "lockfiles"],
   mcp: ["MCP server", "MCP servers"],
   skill: ["skill", "skills"],

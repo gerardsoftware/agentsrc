@@ -18,15 +18,21 @@ import { writeSkillsLock } from "#lock/skills-lock.ts";
 import {
   commitManifestChange,
   prepareManifestEntries,
-  disableManifestEntry,
-  removeManifestEntry,
+  prepareManifestRemoval,
 } from "#manifest/edit.ts";
 import type { ManifestChange } from "#manifest/edit.ts";
 import { describeLocation } from "#manifest/load.ts";
 import type { SkillEntry } from "#manifest/schema.ts";
 import { agentsLockPath, manifestPath, skillsDir, skillsLockPath } from "#scope.ts";
 import type { Scope } from "#scope.ts";
-import { applySkills, reportSkillChanges, getPinnedEntry, prepareSkills } from "#skills/apply.ts";
+import {
+  checkUpstream,
+  applySkills,
+  reportSkillChanges,
+  getPinnedEntry,
+  hasCommitPin,
+  prepareSkills,
+} from "#skills/apply.ts";
 import type { PreparedSkill } from "#skills/apply.ts";
 import { assertSkillName, discoverSkills, filterSkills, sanitizeName } from "#skills/discover.ts";
 import type { DiscoveredSkill } from "#skills/discover.ts";
@@ -69,11 +75,41 @@ export interface SkillRow {
  * restores what was edited, and removes managed skills that are no longer declared.
  * A dry run returns the skill names that the plan removes.
  */
-export async function installSkills(workspace: Workspace, options: { force: boolean }) {
-  return await withLocalState(
-    workspace,
-    async () => await runInstall(workspace, { force: options.force, refresh: new Set() })
+export async function installSkills(
+  workspace: Workspace,
+  options: { force: boolean }
+): Promise<Set<string> | undefined> {
+  return await withSkillInstalls(workspace, (install) => install(workspace, options));
+}
+
+interface SkillCheck {
+  scope: Scope;
+  lock: SkillPlan["lock"];
+  skills: DeclaredSkill[];
+}
+
+/** Check both layers together after all skill and MCP writes release the workspace lock. */
+export async function withSkillInstalls<T>(
+  shared: Workspace,
+  run: (install: typeof installSkills) => Promise<T>
+) {
+  const checks: SkillCheck[] = [];
+
+  const result = await withLocalState(shared, () =>
+    run((workspace, { force }) => runInstall(workspace, { force, refresh: new Set(), checks }))
   );
+
+  if (checks.length > 0) {
+    const cache = createSourceCache(AbortSignal.timeout(5000));
+
+    try {
+      await withSkillCheck(() => Promise.all(checks.map((check) => warnOutdated(check, cache))));
+    } finally {
+      await cache.dispose();
+    }
+  }
+
+  return result;
 }
 
 /** Adds the skills of `source` to the manifest, one entry per skill, then installs. */
@@ -189,7 +225,7 @@ export async function addSkills(
   }
 }
 
-/** Resolves `ref` again for the named skills, or for every managed skill, and installs what changed. */
+/** Checks upstream for the named skills or every managed skill and advances changed pins. */
 export async function updateSkills(workspace: Workspace, names: string[]) {
   await withLocalState(workspace, async () => {
     await runUpdate(workspace, names);
@@ -204,10 +240,14 @@ async function runUpdate(workspace: Workspace, names: string[]) {
     throw unknownSkills(workspace, unknown);
   }
 
-  const targets =
-    names.length > 0 ? names : workspace.lock.skills.filter((name) => declared.has(name));
+  const refresh = names.length > 0 ? new Set(names) : declared;
 
-  await runInstall(workspace, { force: false, refresh: new Set(targets) });
+  await runInstall(workspace, {
+    force: false,
+    refresh,
+    operation: "update",
+    skipMissing: names.length === 0,
+  });
 }
 
 /**
@@ -342,53 +382,61 @@ async function runRemove(workspace: Workspace, names: string[]) {
     }
   };
 
-  if (workspace.flags.dryRun) {
-    const skills = Object.fromEntries(
-      Object.entries(workspace.manifest.skills).filter(([name]) => !names.includes(name))
-    );
+  const skills = Object.fromEntries(
+    Object.entries(workspace.manifest.skills).filter(([name]) => !names.includes(name))
+  );
 
-    await runInstall(
-      { ...workspace, manifest: { ...workspace.manifest, skills } },
-      { force: false, refresh: new Set() }
-    );
-    reportManifestRemovals();
-
-    return;
-  }
-
-  if (workspace.scope.kind === "project" && workspace.scope.local) {
-    // The removal plan is checked before the manifest changes, so a refused path leaves it intact.
-    const skills = Object.fromEntries(
-      Object.entries(workspace.manifest.skills).filter(([name]) => !names.includes(name))
-    );
-
-    const candidate = { ...workspace, manifest: { ...workspace.manifest, skills } };
-    const declared = declareSkills(candidate);
-    const options = { force: false, refresh: new Set<string>() };
-    await assertPathsUsable(candidate, await planSkills(candidate, declared, options), declared);
-  }
-
-  for (const name of names) {
-    // Each edit reads and replaces the same manifest, so writes must run in order.
-    // oxlint-disable-next-line no-await-in-loop
-    await removeManifestEntry(workspace.manifestFile, "skills", name);
-  }
-
-  const reloaded = await reload(workspace);
-  // An entry that an extended manifest also declares is still there, so it is disabled.
-  const inherited = names.filter((name) => reloaded.manifest.skills[name] !== undefined);
-
-  for (const name of inherited) {
-    // oxlint-disable-next-line no-await-in-loop
-    await disableManifestEntry(workspace.manifestFile, "skills", name);
-  }
-
-  const updated = inherited.length > 0 ? await reload(workspace) : reloaded;
+  const candidate = { ...workspace, manifest: { ...workspace.manifest, skills } };
+  const change = await prepareManifestRemoval(workspace, "skills", names);
+  await runInstall(candidate, { force: false, refresh: new Set(), change });
   reportManifestRemovals();
-  await runInstall(updated, { force: false, refresh: new Set() });
+}
+
+async function withSkillCheck<T>(check: () => Promise<T>) {
+  const progress = Ui.isInteractive() ? Ui.spinner() : undefined;
+  progress?.start("Checking for skill updates");
+
+  try {
+    return await check();
+  } finally {
+    progress?.clear();
+  }
+}
+
+async function warnOutdated({ scope, lock, skills }: SkillCheck, cache: SourceCache) {
+  const results = await Promise.allSettled(
+    skills.map((skill) => checkUpstream(lock, skill, cache))
+  );
+
+  const failed = skills.filter((_, index) => results[index]?.status === "rejected");
+
+  const outdated = skills.filter((_, index) => {
+    const result = results[index];
+
+    return result?.status === "fulfilled" && result.value;
+  });
+
+  if (failed.length > 0 || outdated.length > 0) {
+    Ui.noChanges("No installation changes");
+  }
+
+  if (failed.length > 0) {
+    Ui.warn(`Could not check for updates to ${failed.map(({ name }) => name).join(", ")}.`);
+  }
+
+  if (outdated.length > 0) {
+    const command = `arc skills update${scope.kind === "global" ? " -g" : ""}${scope.local ? " --local" : ""}`;
+
+    Ui.warn(
+      `Outdated skills: ${outdated.map(({ name }) => name).join(", ")}. Run ${Ui.code(command)}.`
+    );
+  }
 }
 
 interface InstallOptions {
+  skipMissing?: boolean;
+  checks?: SkillCheck[];
+  operation?: "update";
   force: boolean;
   /** Skills whose `ref` is resolved again. */
   refresh: Set<string>;
@@ -397,10 +445,84 @@ interface InstallOptions {
   change?: ManifestChange;
 }
 
+async function prepareInstall(
+  workspace: Workspace,
+  plan: SkillPlan,
+  options: InstallOptions,
+  cache: SourceCache,
+  skipped: Set<string>
+) {
+  if (options.operation !== "update") {
+    const { prepared } = await prepareSkills(plan.lock, plan.actions, cache);
+
+    return { prepared, change: options.change };
+  }
+
+  const original = await readText(workspace.manifestFile);
+
+  const { prepared, missing } = await withSkillCheck(() =>
+    prepareSkills(plan.lock, plan.actions, cache, {
+      names: options.refresh,
+      skipMissing: options.skipMissing === true,
+    })
+  );
+
+  if (missing.length > 0) {
+    skipMissingPins(plan, skipped, missing);
+  }
+
+  const pins = prepared.flatMap(({ action: { skill }, fields }) =>
+    fields.ref !== undefined && fields.ref !== skill.source.ref
+      ? [{ name: skill.name, entry: { ...skill.entry, ref: fields.ref } }]
+      : []
+  );
+
+  if (pins.length === 0) {
+    return { prepared, change: undefined };
+  }
+
+  const change = await prepareManifestEntries(workspace.manifestFile, "skills", pins, {
+    force: true,
+  });
+
+  if (change.original !== original) {
+    throw new OperationError(`${change.file} changed during skills update. Run the command again.`);
+  }
+
+  return { prepared, change };
+}
+
+/** Missing upstream skills keep even their existing links and local edits. */
+function skipMissingPins(plan: SkillPlan, skipped: Set<string>, missing: string[]) {
+  for (const name of missing) {
+    skipped.add(name);
+    plan.links.delete(name);
+    plan.unlinks.delete(name);
+    plan.canonicalLinks.delete(name);
+  }
+
+  plan.actions = plan.actions.filter(
+    (action) => action.kind === "remove" || !skipped.has(action.skill.name)
+  );
+  Ui.warn(`Skipped skills missing upstream: ${missing.join(", ")}. Kept their existing pins.`);
+  Ui.noChanges("No skills updated");
+}
+
+/** A targeted update must leave unrelated edits, links and lock entries intact. */
+function getSkippedSkills(workspace: Workspace, options: InstallOptions) {
+  if (options.operation !== "update") {
+    return options.change?.skipped ?? new Set<string>();
+  }
+
+  const names = [...workspace.lock.skills, ...Object.keys(workspace.manifest.skills)];
+
+  return new Set(names.filter((name) => !options.refresh.has(name)));
+}
+
 async function runInstall(workspace: Workspace, options: InstallOptions) {
   const { flags } = workspace;
   Ui.trackChanges(flags.dryRun);
-  const skipped = options.change?.skipped ?? new Set<string>();
+  const skipped = getSkippedSkills(workspace, options);
   const declared = declareSkills(workspace, skipped);
   const plan = await planSkills(workspace, declared, { ...options, skipped });
   Ui.describeInventory(
@@ -433,22 +555,39 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
     throw frozenError(plan.problems);
   }
 
-  if (flags.dryRun && options.refresh.size === 0) {
-    reportSkillChanges(workspace.scope, plan);
+  if (options.checks && !flags.frozen) {
+    // A fresh unpinned install has already fetched the latest version.
+    const skills = plan.actions.flatMap((action) => {
+      if (action.kind === "remove" || action.skill.sourcePaths !== undefined) {
+        return [];
+      }
 
-    return new Set(
-      plan.actions.flatMap((action) => (action.kind === "remove" ? [action.name] : []))
-    );
-  }
+      return action.kind === "keep" || (!flags.dryRun && hasCommitPin(action.skill))
+        ? [action.skill]
+        : [];
+    });
 
-  if (flags.frozen) {
-    return;
+    if (skills.length > 0) {
+      options.checks.push({ scope: workspace.scope, lock: plan.lock, skills });
+    }
   }
 
   const cache = options.cache ?? createSourceCache();
 
   try {
-    const prepared = await prepareSkills(workspace.scope, plan.lock, plan.actions, cache);
+    if (flags.dryRun && options.refresh.size === 0) {
+      reportSkillChanges(workspace.scope, plan);
+
+      return new Set(
+        plan.actions.flatMap((action) => (action.kind === "remove" ? [action.name] : []))
+      );
+    }
+
+    if (flags.frozen) {
+      return;
+    }
+
+    const { prepared, change } = await prepareInstall(workspace, plan, options, cache, skipped);
 
     if (flags.dryRun) {
       const changed = prepared.filter((item) => !isUpToDate(item));
@@ -479,7 +618,7 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
       }
 
       const names = [
-        ...declared.map((skill) => skill.name),
+        ...declared.filter((skill) => !skipped.has(skill.name)).map((skill) => skill.name),
         ...workspace.lock.skills.filter((name) => skipped.has(name)),
       ].toSorted((left, right) => left.localeCompare(right));
 
@@ -492,7 +631,7 @@ async function runInstall(workspace: Workspace, options: InstallOptions) {
       }
     };
 
-    await (options.change === undefined ? apply() : commitManifestChange(options.change, apply));
+    await (change === undefined ? apply() : commitManifestChange(workspace, change, apply));
   } finally {
     if (options.cache === undefined) {
       await cache.dispose();
@@ -796,10 +935,6 @@ function withDeclaredEntries(workspace: Workspace, entries: { name: string; entr
       skills: { ...workspace.manifest.skills, ...Object.fromEntries(added) },
     },
   };
-}
-
-async function reload(workspace: Workspace) {
-  return await reloadWorkspace(workspace);
 }
 
 async function hasOwnEntry(workspace: Workspace, name: string) {

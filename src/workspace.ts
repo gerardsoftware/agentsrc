@@ -234,16 +234,23 @@ function getLockedHashes(lock: AgentsLock) {
  * across several steps. The project lock is only needed when the checkout has a local layer.
  */
 export async function withLocalState<Result>(workspace: Workspace, step: () => Promise<Result>) {
-  const { flags, scope } = workspace;
+  const { flags, scope, lock, manifestFile } = workspace;
+  const hasManagedEntries = lock.skills.length > 0 || Object.keys(lock.mcp).length > 0;
+
+  if (!scope.local && hasManagedEntries && (await readText(manifestFile)) === undefined) {
+    throw new OperationError(
+      `${displayPath(manifestFile)} is missing, but its lock still tracks installed entries. Restore the manifest, or create an empty one to remove all shared entries on sync.`
+    );
+  }
 
   if (flags.dryRun || flags.frozen) {
     return await step();
   }
 
   if (scope.kind === "global") {
-    const lock = path.join(scope.root, ".agentsrc.write.lock");
+    const lockFile = path.join(scope.root, ".agentsrc.write.lock");
 
-    return await withFileLock(lock, async () => {
+    return await withFileLock(lockFile, async () => {
       await refreshGlobalState(workspace);
       await refreshLocalState(workspace);
 

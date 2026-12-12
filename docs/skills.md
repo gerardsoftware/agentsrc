@@ -108,8 +108,14 @@ Local paths resolve relative to the manifest that declares them. For example, `.
 `.agents/agents.toml` points to `team-skills` at the project root. Remote manifests cannot declare
 local skill sources.
 
-A branch or tag can move. To keep a Git source fixed, set `ref` to a full commit SHA. Skill updates
-fetch the configured ref again; a content hash alone does not pin a mutable source to a commit.
+Use a full commit SHA in `ref` to pin installs. When you run `arc skills update`, Arc compares each
+pinned skill with the repository’s default branch. If the skill files changed, Arc installs them and
+records the new commit in your manifest and lockfile. For an inherited skill, Arc writes an override
+in your manifest. Named branches and tags continue to track the configured ref.
+
+If a pinned skill is missing from the default branch, a bulk update warns and keeps its pin. An
+update that names the missing skill fails. To check a specific skill, run
+`arc skills update <name> --dry-run`.
 
 ## Install, List, Update, and Remove
 
@@ -121,11 +127,18 @@ fetch the configured ref again; a content hash alone does not pin a mutable sour
 | `arc skills update [names...]` | Fetch selected sources again; omit names to update all. |
 | `arc skills remove <names...>` | Remove skills from the manifest and agents.             |
 
-`install` also accepts the alias `i`; `update` accepts `up`. Use `arc sync` to install both skills
-and MCP servers. Removing an inherited skill sets its entry to `false` in your manifest.
+`install` also accepts the alias `i`; `update` accepts `up`. Use `arc sync` or `arc install` to
+install both skills and MCP servers. Removing an inherited skill sets its entry to `false` in your
+manifest.
 
-Preview changes with `--dry-run`. Use `-a <agent>` to limit agent selection and `-g` for global
-scope. See [CI](configuration.md#ci) for frozen installation checks.
+On `arc skills install`, `--list`, `--skill`, `--rename`, and `--copy` require a source. Use
+`arc skills list` to inspect installed skills.
+
+Regular installs warn about changed local and remote sources without advancing pins. Frozen installs
+skip the upstream check. Run `arc skills update --dry-run` to see which skills would change.
+
+Use `-a <agent>` to limit agent selection and `-g` for global scope. See [CI](configuration.md#ci)
+for frozen installation checks.
 
 ### Choose from a List
 
@@ -183,7 +196,7 @@ Plugin manifests help discover skills; agentsrc does not install the rest of a C
 
 agentsrc preserves unknown lock fields, including fields written by newer tools, without
 interpreting them. It does not use an upstream `commit` lock field to pin restoration. Set the
-manifest's `ref` to a full commit SHA when the source must remain fixed.
+manifest's `ref` to a full commit SHA to pin installs until the next explicit update.
 
 agentsrc has no equivalents for the upstream `find`, `check`, or `use` commands, skill-template
 creation, or experimental npm dependency sync. `arc init` creates an agentsrc manifest; it does not

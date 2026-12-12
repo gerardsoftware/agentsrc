@@ -323,3 +323,62 @@ test("a credit that expires during confirmation is never submitted", async () =>
     )
   ).rejects.toThrow("expired while awaiting confirmation");
 });
+
+test("unverified inventory reports the provider diagnostic instead of an empty balance", async () => {
+  const account: UsageAccount = {
+    read: () =>
+      Promise.resolve({
+        ...Example,
+        resets: { available: 2, credits: [], note: "Reset inventory unavailable." },
+      }),
+    claimReset: () => {
+      throw new Error("Unexpected claim");
+    },
+  };
+
+  await expect(resetUsage(Agent, account, { next: true, yes: true })).rejects.toThrow(
+    "Reset inventory unavailable"
+  );
+});
+
+test("unknown reset coverage does not suppress the unknown expiry warning", () => {
+  const warnings = resetWarnings(
+    Example,
+    { ...FullReset, restores: [], expiry: "unknown", expiresAt: null },
+    Now
+  );
+
+  expect(warnings.join(" ")).toContain("expiry is unknown");
+});
+
+test("an unconfirmed claim preserves both retry IDs without resubmitting", async () => {
+  let attempts = 0;
+
+  const account: UsageAccount = {
+    read: () => Promise.resolve(Example),
+    claimReset: () => {
+      attempts += 1;
+      throw new Error("Connection lost");
+    },
+  };
+
+  await expect(
+    resetUsage(
+      Agent,
+      account,
+      { next: false, yes: true, credit: "gone-credit", requestId: "original-request" },
+      {
+        ...Quiet,
+        isInteractive: () => false,
+        pick: () => Promise.resolve(null),
+        confirmReset: () => Promise.resolve(false),
+        warn: () => {},
+      }
+    )
+  ).rejects.toMatchObject({
+    creditId: "gone-credit",
+    requestId: "original-request",
+  });
+
+  expect(attempts).toBe(1);
+});

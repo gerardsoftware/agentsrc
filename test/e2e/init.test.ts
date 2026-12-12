@@ -539,3 +539,83 @@ test.each([
     )
   ).toEqual(before);
 });
+
+test("init JSON previews and creates imports for the explicit target agent", async () => {
+  const sandbox = await createSandbox();
+  await writeFiles(sandbox.project, {
+    ".claude/skills/style/SKILL.md": Skill,
+    ".mcp.json": '{"mcpServers":{"db":{"command":"local-db"}}}',
+  });
+  const before = await snapshotFiles(sandbox.project);
+  const list = await sandbox.agents(["init", "-l", "--json"]);
+  expect(JSON.parse(list.stdout)).toMatchObject({
+    skills: ["claude-code:style"],
+    mcp: ["claude-code:db"],
+  });
+  const args = ["init", "-a", "codex", "-s", "style", "--mcp", "db", "--json"];
+  const preview = await sandbox.agents([...args, "--dry-run"]);
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
+  const created = await sandbox.agents(args);
+  expect(JSON.parse(created.stdout)).toMatchObject({
+    changes: [{ op: "add", kind: "manifest" }],
+    errors: [],
+  });
+  const text = await readFileText(sandbox.project, ".agents/agents.toml");
+  expect(JSON.parse(preview.stdout).changes[0].detail).toBe(text);
+  expect(text).toContain('agents = ["codex"]');
+  expect(text).not.toContain("claude-code");
+  const sync = await sandbox.agents(["sync"]);
+  expect(sync.code).toBe(0);
+  expect(await readFileText(sandbox.project, ".codex/config.toml")).toContain("local-db");
+});
+
+test("missing shared manifest cannot silently uninstall managed entries", async () => {
+  const sandbox = await createSandbox();
+  const file = ".agents/agents.toml";
+  await writeFiles(sandbox.project, {
+    [file]: 'agents = ["codex"]\n[skills]\nstyle = "../style"\n[mcp.db]\ncommand = "db"\n',
+    "style/SKILL.md": Skill,
+  });
+  const installed = await sandbox.agents(["install"]);
+  expect(installed.code).toBe(0);
+  await rm(path.join(sandbox.project, file));
+  const before = await snapshotFiles(sandbox.project);
+  const sync = await sandbox.agents(["sync", "--json"]);
+  expect(sync.code).toBe(1);
+  expect(JSON.parse(sync.stdout).errors[0]).toContain("Restore the manifest");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
+  await writeFiles(sandbox.project, { [file]: "" });
+  const cleared = await sandbox.agents(["install", "--json"]);
+  expect(cleared.code).toBe(0);
+  expect(JSON.parse(cleared.stdout).changes).toMatchObject([
+    { op: "remove", name: "style" },
+    { op: "remove", name: "db" },
+  ]);
+});
+
+test.each([
+  ["claude-code,codex", "Codex does not support SSE"],
+  ["t3code", "global scope"],
+])(
+  "init rejects imports incompatible with %s before writing a manifest",
+  async (agents, message) => {
+    const sandbox = await createSandbox();
+    await writeFiles(sandbox.project, {
+      ".mcp.json": '{"mcpServers":{"events":{"type":"sse","url":"https://example.test/sse"}}}',
+    });
+    const before = await snapshotFiles(sandbox.project);
+    const args = ["init", "--agent", agents, "--mcp", "*", "--json"];
+    const preview = await sandbox.agents([...args, "--dry-run"]);
+    const create = await sandbox.agents(args);
+
+    for (const result of [preview, create]) {
+      expect(result.code).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        changes: [],
+        errors: [expect.stringContaining(message)],
+      });
+    }
+
+    expect(await snapshotFiles(sandbox.project)).toEqual(before);
+  }
+);

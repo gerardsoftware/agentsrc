@@ -13,7 +13,8 @@ import {
   hasClaimableReset,
   reportTitle,
 } from "#usage/report.ts";
-import { resetUsage } from "#usage/reset.ts";
+import { resetUsage, UnconfirmedResetError, validateResetOptions } from "#usage/reset.ts";
+import type { ResetOptions } from "#usage/reset.ts";
 
 const HarnessArg = {
   name: "harness",
@@ -45,34 +46,24 @@ const ResetCommand = defineCommand(
           Ui.frame();
         }
 
-        const selected = await chooseResetAccount(args.harness);
+        const options = {
+          next: flags.next ?? false,
+          yes: flags.yes ?? false,
+          credit: flags.credit,
+          requestId: flags["request-id"],
+        };
 
-        if (!selected) {
-          return;
-        }
-
-        const { agent, account } = selected;
-
-        // Without a frame, steps such as the request ID still reach stderr for recovery.
-        const ui = flags.json ? { ...Ui, step: (message: string) => Ui.info(message) } : Ui;
-
-        const result = await resetUsage(
-          agent,
-          account,
-          {
-            next: flags.next ?? false,
-            yes: flags.yes ?? false,
-            credit: flags.credit,
-            requestId: flags["request-id"],
-          },
-          ui
-        );
+        const result = await runReset(args.harness, options, flags.json ?? false);
 
         if (!result) {
+          if (flags.json) {
+            Ui.json({ success: false, outcome: "cancelled", requestId: null });
+          }
+
           return;
         }
 
-        const { claim, credit, identity, restores } = result;
+        const { agent, claim, credit, identity, restores } = result;
 
         if (flags.json) {
           Ui.json(claim);
@@ -99,6 +90,47 @@ const ResetCommand = defineCommand(
       })
 );
 
+async function runReset(harness: string | undefined, options: ResetOptions, json: boolean) {
+  try {
+    validateResetOptions(options, Ui.isInteractive());
+    const selected = await chooseResetAccount(harness);
+
+    if (!selected) {
+      return null;
+    }
+
+    const { agent, account } = selected;
+    // Keep the request ID on stderr for recovery when stdout carries the result.
+    const ui = json ? { ...Ui, step: Ui.info } : Ui;
+    const result = await resetUsage(agent, account, options, ui);
+
+    return result && { agent, ...result };
+  } catch (error) {
+    if (!json) {
+      throw error;
+    }
+
+    const uncertain = error instanceof UnconfirmedResetError;
+
+    const message =
+      error instanceof Error && !(error instanceof ZodError)
+        ? error.message
+        : "Unexpected provider response.";
+
+    Ui.json({
+      success: false,
+      outcome: uncertain ? "unconfirmed" : "error",
+      requestId: uncertain ? error.requestId : (options.requestId ?? null),
+      creditId: uncertain ? error.creditId : (options.credit ?? null),
+      errors: [message],
+    });
+
+    throw error instanceof UsageError ? error : new ReportedError(message);
+  }
+}
+
+const NoAccounts = "No signed-in agents found. Sign in to a supported agent, then try again.";
+
 export const UsageCommand = defineCommand(
   "usage",
   { description: "Show provider limits, reset timing, and banked resets" },
@@ -115,16 +147,10 @@ export const UsageCommand = defineCommand(
         }
 
         const selected = args.harness
-          ? [selectHarness(args.harness)]
+          ? [selectHarness(args.harness, flags.json)]
           : AllAdapters.filter((adapter) => adapter.detect() && adapter.usage);
 
-        const progress =
-          !flags.json &&
-          Ui.isInteractive() &&
-          process.env.NO_COLOR === undefined &&
-          process.env.TERM !== "dumb"
-            ? Ui.spinner()
-            : undefined;
+        const progress = usageSpinner();
 
         progress?.start("Checking usage");
 
@@ -189,7 +215,11 @@ export const UsageCommand = defineCommand(
         );
 
         if (flags.json) {
-          Ui.json({ providers: reports, errors });
+          const empty = reports.length === 0 && errors.length === 0;
+          Ui.json({
+            providers: reports,
+            errors: empty ? [{ provider: null, message: NoAccounts }] : errors,
+          });
 
           if (reports.length === 0 || errors.length > 0) {
             throw new ReportedError("Could not retrieve all requested provider usage.");
@@ -220,9 +250,7 @@ export const UsageCommand = defineCommand(
         }
 
         if (reports.length === 0) {
-          throw new Error(
-            "No signed-in agents found. Sign in to a supported agent, then try again."
-          );
+          throw new Error(NoAccounts);
         }
 
         if (reports.some((report) => hasClaimableReset(report))) {
@@ -231,16 +259,26 @@ export const UsageCommand = defineCommand(
       })
 );
 
-function selectHarness(value: string) {
+function usageSpinner() {
+  if (Ui.isInteractive() && process.env.NO_COLOR === undefined && process.env.TERM !== "dumb") {
+    return Ui.spinner();
+  }
+}
+
+function selectHarness(value: string, json = false) {
   const adapter = AllAdapters.find(
     (item) =>
       item.id === value || item.usage?.provider === value || item.usage?.aliases?.includes(value)
   );
 
   if (!adapter?.usage) {
-    throw new UsageError(
-      `Usage is unavailable for \`${value}\`. Choose ${AllAdapters.flatMap((item) => (item.usage ? [item.id] : [])).join(", ")}.`
-    );
+    const message = `Usage is unavailable for \`${value}\`. Choose ${AllAdapters.flatMap((item) => (item.usage ? [item.id] : [])).join(", ")}.`;
+
+    if (json) {
+      Ui.json({ providers: [], errors: [{ provider: value, message }] });
+    }
+
+    throw new UsageError(message);
   }
 
   return adapter;
@@ -251,12 +289,13 @@ async function chooseResetAccount(harness: string | undefined) {
     const adapter = selectHarness(harness);
     const source = adapter.usage;
 
-    if (!source) {
-      throw new UsageError(`Usage is unavailable for ${harness}.`);
+    const name = HarnessNames[adapter.id];
+
+    if (!source?.supportsResets) {
+      throw new UsageError(`${name} doesn’t support claiming banked resets.`);
     }
 
     const account = await source.connect();
-    const name = HarnessNames[adapter.id];
 
     if (!account) {
       throw new Error(`Sign in with the ${name} CLI first.`);
@@ -273,7 +312,7 @@ async function chooseResetAccount(harness: string | undefined) {
     AllAdapters.filter((adapter) => adapter.detect()).map(async (adapter) => {
       const source = adapter.usage;
 
-      if (!source) {
+      if (!source?.supportsResets) {
         return null;
       }
 

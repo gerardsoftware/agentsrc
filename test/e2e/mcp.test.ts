@@ -588,3 +588,137 @@ test("dropping the last harness still removes its servers, and dry and frozen ru
   expect(installed.code).toBe(0);
   expect(await readFileText(sandbox.project, ".codex/config.toml")).not.toContain("team");
 });
+
+test("install refuses a server with an explicit frozen lockfile before writing", async () => {
+  const manifest = 'agents = ["codex"]\n';
+  const sandbox = await createProject(manifest);
+
+  const result = await sandbox.agents([
+    "mcp",
+    "install",
+    "--frozen-lockfile",
+    "https://example.org",
+  ]);
+
+  expect(result.code).toBe(2);
+  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(manifest);
+  expect(await Bun.file(path.join(sandbox.project, ".codex/config.toml")).exists()).toBe(false);
+});
+
+test("install keeps the executable after -- when --name supplies the server name", async () => {
+  const sandbox = await createProject('agents = ["claude-code"]\n');
+  const result = await sandbox.agents(["mcp", "install", "--name", "db", "--", "node", "db.js"]);
+
+  expect(result.code).toBe(0);
+  expect(JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers.db).toEqual({
+    command: "node",
+    args: ["db.js"],
+  });
+});
+
+test.each(["linear", "context7"])(
+  "updating %s leaves unrelated pending additions and removals for install",
+  async (name) => {
+    const sandbox = await createProject(Manifest);
+    const installed = await sandbox.agents(["mcp", "install"], env);
+    expect(installed.code).toBe(0);
+    const before = await readFileText(sandbox.project, ".mcp.json");
+    const lock = await readFileText(sandbox.project, ".agents/agents.lock");
+
+    await writeFiles(sandbox.project, {
+      ".agents/agents.toml": Manifest.replace("[mcp.local-db]", "[mcp.new-db]"),
+    });
+
+    const result = await sandbox.agents(["mcp", "update", name, "--json"], env);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).changes).toEqual([]);
+    expect(await readFileText(sandbox.project, ".mcp.json")).toBe(before);
+    expect(await readFileText(sandbox.project, ".agents/agents.lock")).toBe(lock);
+  }
+);
+
+test("a conflicting unmanaged server leaves the manifest intact when removal fails", async () => {
+  const initial = 'agents = ["codex"]\n[mcp.first]\ncommand = "node"\n';
+  const sandbox = await createProject(initial);
+  const installed = await sandbox.agents(["mcp", "install"]);
+  expect(installed.code).toBe(0);
+  const manifest = `${initial}[mcp.other]\ncommand = "other"\n`;
+  const config = '[mcp_servers.first]\ncommand = "node"\n[mcp_servers.other]\ncommand = "mine"\n';
+  await writeFiles(sandbox.project, {
+    ".agents/agents.toml": manifest,
+    ".codex/config.toml": config,
+  });
+
+  const result = await sandbox.agents(["mcp", "remove", "first"]);
+
+  expect(result.code).toBe(1);
+  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(manifest);
+  expect(await readFileText(sandbox.project, ".codex/config.toml")).toBe(config);
+});
+
+test.each([
+  ["--name", "other"],
+  ["--env", "KEY=value"],
+  ["--header", "KEY=value"],
+  ["--transport", "sse"],
+])("install refuses %s without a server instead of installing everything", async (flag, value) => {
+  const sandbox = await createProject('agents = ["codex"]\n[mcp.db]\ncommand = "db"\n');
+  const result = await sandbox.agents(["mcp", "install", flag, value]);
+
+  expect(result.code).toBe(2);
+  expect(await Bun.file(path.join(sandbox.project, ".codex/config.toml")).exists()).toBe(false);
+});
+
+test.each([
+  ["project", "retry"],
+  ["global", "retry"],
+  ["project", "sync"],
+  ["global", "sync"],
+])("a partial first %s add leaves an empty manifest for %s", async (scope, recovery) => {
+  const sandbox = await createSandbox();
+  const global = scope === "global";
+  const root = global ? sandbox.home : sandbox.project;
+  const flags = global ? ["-g"] : [];
+  const opencode = global ? ".config/opencode/opencode.json" : "opencode.json";
+
+  const add = [
+    "mcp",
+    "add",
+    "db",
+    ...flags,
+    "-a",
+    "codex",
+    "-a",
+    "opencode",
+    "--",
+    "node",
+    "db.js",
+  ];
+
+  // OpenCode can read this configuration but cannot add a server under a boolean.
+  await writeFiles(root, { [opencode]: '{"mcp":false}' });
+  const failed = await sandbox.agents(add, env);
+
+  expect(failed.code).toBe(1);
+  expect(await readFileText(root, ".codex/config.toml")).toContain("[mcp_servers.db]");
+  expect(JSON.parse(await readFileText(root, ".agents/agents.lock")).mcp.db).toBeDefined();
+  expect(await readFileText(root, ".agents/agents.toml")).toBe("");
+
+  await writeFiles(root, { [opencode]: "{}" });
+  const recovered = await sandbox.agents(recovery === "retry" ? add : ["sync", ...flags], env);
+  expect(recovered.code).toBe(0);
+  const codex = await readFileText(root, ".codex/config.toml");
+  const lock = JSON.parse(await readFileText(root, ".agents/agents.lock"));
+
+  if (recovery === "retry") {
+    expect(codex).toContain("[mcp_servers.db]");
+    expect(lock.mcp.db).toBeDefined();
+    expect(JSON.parse(await readFileText(root, opencode)).mcp.servers.db.command).toEqual([
+      "node",
+      "db.js",
+    ]);
+  } else {
+    expect(codex).not.toContain("[mcp_servers.db]");
+    expect(lock.mcp).toEqual({});
+  }
+});

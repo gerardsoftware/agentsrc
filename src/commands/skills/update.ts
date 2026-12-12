@@ -16,7 +16,10 @@ import { updateSkills } from "#skills/index.ts";
 
 export const UpdateCommand = defineCommand(
   "update",
-  { aliases: ["up"], description: "Fetch skills again and reinstall the ones that changed" },
+  {
+    aliases: ["up"],
+    description: "Check upstream and update changed skills and their commit pins",
+  },
   (command) =>
     command
       .args({

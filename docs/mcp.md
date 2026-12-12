@@ -162,6 +162,10 @@ your manifest.
 Preview changes with `--dry-run`. Use `-a <agent>` to limit agent selection and `-g` for global
 scope. See [CI](configuration.md#ci) for frozen installation checks.
 
+On `arc mcp install`, `--name`, `--env`, `--header`, and `--transport` require a server. For a local
+command, supply the name before `--` and the executable after it, as in
+`arc mcp install --name local-tools -- node /absolute/path/to/server.js`.
+
 ### Authenticate Remote Servers
 
 Run `arc mcp auth` after installing remote OAuth servers to check status across agents and run each

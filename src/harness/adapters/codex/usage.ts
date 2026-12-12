@@ -209,6 +209,7 @@ export function createCodexUsage(
 ): UsageSource {
   return {
     provider: "codex",
+    supportsResets: true,
     async connect() {
       const credentials = await readCredentials(directory());
 

@@ -13,7 +13,7 @@ interface ResetAgent {
   provider: string;
 }
 
-interface ResetOptions {
+export interface ResetOptions {
   next: boolean;
   yes: boolean;
   credit?: string;
@@ -45,6 +45,10 @@ export function resetWarnings(snapshot: Snapshot, credit: Credit, now: number) {
     (window) => window.id && credit.restores?.includes(window.id)
   );
 
+  if (credit.expiry === "unknown") {
+    warnings.push("This reset’s expiry is unknown.");
+  }
+
   if (covered.length === 0) {
     warnings.push("arc can’t tell which limits this reset restores.");
 
@@ -59,10 +63,6 @@ export function resetWarnings(snapshot: Snapshot, credit: Credit, now: number) {
     warnings.push(
       `Other limits that ran out may still block usage: ${blocked.map((window) => windowLabel(window.label)).join(", ")}.`
     );
-  }
-
-  if (credit.expiry === "unknown") {
-    warnings.push("This reset’s expiry is unknown.");
   }
 
   const expiresSoon = credit.expiresAt !== null && Date.parse(credit.expiresAt) - now < SoonMs;
@@ -87,7 +87,7 @@ export async function resetUsage(
     throw new UsageError(`${agent.name} doesn’t support claiming banked resets.`);
   }
 
-  validateOptions(options, ui);
+  requireConfirmation(options, ui.isInteractive());
   const requestId = options.requestId ?? randomUUID();
 
   // A replay uses the original pair even if a successful first attempt removed the credit.
@@ -103,11 +103,7 @@ export async function resetUsage(
     ui.step(`Account: ${identity}${snapshot.plan ? dim(` · ${describePlan(snapshot.plan)}`) : ""}`);
   }
 
-  const credits = availableResets(snapshot.resets.credits, now());
-
-  if (credits.length === 0) {
-    throw new Error(`${agent.name} has no banked resets to claim.`);
-  }
+  const credits = getClaimableCredits(snapshot, agent, now());
 
   const credit = await chooseCredit(credits, options, ui, now());
 
@@ -146,6 +142,16 @@ export async function resetUsage(
   return { claim, credit, identity, restores };
 }
 
+function getClaimableCredits(snapshot: Snapshot, agent: ResetAgent, now: number) {
+  const credits = availableResets(snapshot.resets.credits, now);
+
+  if (credits.length === 0) {
+    throw new Error(snapshot.resets.note ?? `${agent.name} has no banked resets to claim.`);
+  }
+
+  return credits;
+}
+
 async function retryClaim(
   agent: ResetAgent,
   claimReset: NonNullable<UsageAccount["claimReset"]>,
@@ -171,6 +177,18 @@ function expiry(credit: Credit) {
   return credit.expiresAt ? Date.parse(credit.expiresAt) : Number.POSITIVE_INFINITY;
 }
 
+export class UnconfirmedResetError extends Error {
+  override name = "UnconfirmedResetError";
+  readonly creditId: string;
+  readonly requestId: string;
+
+  constructor(agent: string, creditId: string, requestId: string) {
+    super(`${agent} didn’t confirm whether the reset was claimed.`);
+    this.creditId = creditId;
+    this.requestId = requestId;
+  }
+}
+
 async function submitClaim(
   agent: ResetAgent,
   claimReset: NonNullable<UsageAccount["claimReset"]>,
@@ -191,24 +209,36 @@ async function submitClaim(
       `Retry the same claim, so it can’t spend a second reset:\n${ui.style("blueBright", retry, true, process.stderr)}`
     );
 
-    throw new Error(`${agent.name} didn’t confirm whether the reset was claimed.`);
+    throw new UnconfirmedResetError(agent.name, creditId, requestId);
   }
 }
 
-function validateOptions(options: ResetOptions, ui: ResetUi) {
-  if (!options.yes && !ui.isInteractive()) {
+function requireConfirmation(options: ResetOptions, interactive: boolean) {
+  if (!options.yes && !interactive) {
     throw new UsageError("Reset claims require confirmation. Run interactively or pass --yes.");
+  }
+}
+
+export function validateResetOptions(options: ResetOptions, interactive: boolean) {
+  requireConfirmation(options, interactive);
+
+  if (!interactive && !options.next && options.credit === undefined) {
+    throw new UsageError("Run interactively to choose a reset, or pass --next --yes.");
+  }
+
+  if (options.credit?.trim() === "") {
+    throw new UsageError("--credit needs a credit ID.");
   }
 
   if (options.next && options.credit) {
     throw new UsageError("Choose --next or --credit, not both.");
   }
 
-  if (options.requestId && !options.credit) {
+  if (options.requestId !== undefined && !options.credit) {
     throw new UsageError("A retry needs --credit with the original --request-id.");
   }
 
-  if (options.requestId && !/^[A-Za-z0-9_-]{1,64}$/u.test(options.requestId)) {
+  if (options.requestId !== undefined && !/^[A-Za-z0-9_-]{1,64}$/u.test(options.requestId)) {
     throw new UsageError(
       "--request-id must contain 1–64 letters, numbers, underscores, or hyphens."
     );

@@ -141,7 +141,9 @@ a credit balance, are left out. Claim banked resets with `omp usage reset`. Pi h
 
 With `--json`, stdout contains a JSON object; diagnostics go to stderr. Usage output contains
 `providers` and `errors` arrays. Each provider includes an `account` with its name and ID when
-available. Reset output includes `outcome`, `success`, and `requestId`. A limit being reached is a
+available. When no account is detected, the error has a null `provider`. Reset output includes
+`outcome`, `success`, and `requestId`. If the provider does not confirm a claim, the `unconfirmed`
+outcome includes the credit and request IDs needed to retry that claim. A limit being reached is a
 successful lookup. Retrieval failures and unsuccessful claims exit with code 1. Invalid arguments
 exit with code 2. Partial retrieval failures retain successful provider reports and exit with
 code 1.

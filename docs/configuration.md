@@ -31,9 +31,9 @@ After editing the manifest or pulling a teammate's changes, run:
 arc sync
 ```
 
-This installs skills, then MCP servers. It applies the shared manifest and then the
-[local manifest](#local-configuration). Use `arc skills install` or `arc mcp install` to apply only
-one feature. See the [Skills](skills.md#import-existing-skills) and
+`arc install` is an alias for `arc sync`. Both install skills, then MCP servers. They apply the
+shared manifest and then the [local manifest](#local-configuration). Use `arc skills install` or
+`arc mcp install` to apply only one feature. See the [Skills](skills.md#import-existing-skills) and
 [MCP Servers](mcp.md#import-existing-servers) guides to import an existing setup.
 
 ## Scope and Flags
@@ -47,28 +47,36 @@ The `init`, `sync`, `skills`, and `mcp` commands accept these flags:
 | Flag                 | Effect                                                             |
 | -------------------- | ------------------------------------------------------------------ |
 | `-g`, `--global`     | Manage global configuration.                                       |
-| `-l`, `--local`      | Write to the [local manifest](#local-configuration).               |
 | `-a`, `--agent <id>` | Limit selected agents. Repeat the flag or use comma-separated IDs. |
 | `-y`, `--yes`        | Skip confirmation prompts.                                         |
 | `--dry-run`          | Print the plan without changing managed files.                     |
+
+Use `-l` or `--local` on skill and MCP commands that edit the
+[local manifest](#local-configuration). For `arc init`, `-l` means `--list` and shows import
+candidates. Use `arc init --agent <id>` to target the selected agents for all imports, including
+entries found in another agent’s configuration.
 
 `arc usage` has separate options and does not require a manifest. The npm installation provides
 `arc` and `agentsrc`; standalone archives also provide `agents`.
 
 ## Command Output
 
-`init`, `sync`, the skill and MCP change commands, and `arc usage` show their steps and results in a
-frame, with one box for each kind of change. Use `--dry-run` to see planned changes and `--verbose`
-to show affected paths. `list` prints its results to stdout.
+`sync`, the skill and MCP change commands, and `arc usage` show their steps and results in a frame,
+with one box for each kind of change. Use `--dry-run` to see planned changes. On `sync` and skill
+and MCP change commands, use `--verbose` to show affected paths. `list` prints its results to
+stdout.
 
 Human-readable change output goes to stderr. Pass `--json` to read a report on stdout with `dryRun`,
 `changes`, `warnings`, and `errors`. Use `--yes` to approve changes in a script. An unsuccessful
 command still returns a nonzero exit code.
 
+Use `arc init --list --json` for detected agents and import IDs. With `arc init --dry-run --json`,
+the planned manifest change includes the generated TOML in `detail`.
+
 ## Agent Selection
 
-Supported IDs are `claude-code`, `codex`, `opencode` (OpenCode v2), `antigravity`, `pi`, and
-`oh-my-pi`.
+Supported IDs are `claude-code`, `codex`, `opencode` (OpenCode v2), `antigravity`, `pi`, `oh-my-pi`,
+and `t3code`.
 
 An entry's `agents` array replaces the top-level selection for that entry. Without either selection,
 agentsrc uses detected agents. `--agent` limits the result; if the manifest has no selection, the
@@ -209,6 +217,10 @@ manifest pins.
 If a remote manifest cannot be fetched, agentsrc uses its locked cached copy when available. Without
 a cached copy, the command fails; restore network access and try again.
 
+If the shared manifest is missing while the lock still tracks installed entries, Arc stops before
+applying changes. Restore the manifest to keep the entries. To remove all shared entries, create an
+empty shared manifest and review `arc sync --dry-run` before running `arc sync`.
+
 ## Files to Commit
 
 Commit `.agents/agents.toml` and `.agents/agents.lock` when present. Do not commit the
@@ -232,6 +244,9 @@ explicitly:
 ```bash
 arc sync --frozen-lockfile
 ```
+
+Passing a source to `arc skills install` or `arc mcp install` adds it to the manifest. Both commands
+reject an explicit `--frozen-lockfile` with a source.
 
 Frozen mode checks that the manifest, locks, installed skills, and agent entries agree. It fails if
 anything needs installing or changing, and does not restore missing files. Commit the installed

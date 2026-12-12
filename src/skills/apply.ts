@@ -16,13 +16,18 @@ import { skillsDir } from "#scope.ts";
 import type { Scope } from "#scope.ts";
 import { discoverSkills, filterSkills, renameSkillFiles } from "#skills/discover.ts";
 import type { DiscoveredSkill } from "#skills/discover.ts";
+import { getCheckoutCommit } from "#skills/fetch.ts";
 import type { FetchedSource, SourceCache } from "#skills/fetch.ts";
 import { getCanonicalDir, getSkillPaths, getSkillSourceDir } from "#skills/plan.ts";
 import type { DeclaredSkill, SkillAction, SkillPlan } from "#skills/plan.ts";
-import { getLockSource, getLockSourceType, getLockSourceUrl } from "#skills/source.ts";
+import { getLockSource, getLockSourceType, getLockSourceUrl, isCommitSha } from "#skills/source.ts";
 import { Ui } from "#ui.ts";
 
 const CanonicalLinks = createLinkedSkills(skillsDir);
+
+class MissingSkillError extends OperationError {
+  override name = "MissingSkillError";
+}
 
 /** An install or a restore whose content has been fetched, but not yet written. */
 export interface PreparedSkill {
@@ -44,16 +49,49 @@ export function getPinnedEntry(prepared: PreparedSkill): LockedSkill | undefined
  * files that the install will write. Nothing is written to the scope.
  */
 export async function prepareSkills(
-  scope: Scope,
   lock: SkillsLock,
   actions: SkillAction[],
-  cache: SourceCache
+  cache: SourceCache,
+  updates?: { names: ReadonlySet<string>; skipMissing: boolean }
 ) {
   const pending = actions.flatMap((action) =>
     action.kind === "install" || action.kind === "restore" ? [action] : []
   );
 
-  return await Promise.all(pending.map((action) => prepareSkill(scope, lock, action, cache)));
+  const results = await Promise.all(
+    pending.map(async (action): Promise<PreparedSkill | { missing: string }> => {
+      const { skill } = action;
+      const latest = updates?.names.has(skill.name) && hasCommitPin(skill);
+      const ref = action.kind === "restore" ? action.locked.ref : skill.source.ref;
+      const fetched = await cache.fetch(skill.source, latest ? undefined : ref);
+      const lockedPath = action.kind === "restore" ? action.locked.skillPath : undefined;
+
+      try {
+        const { fields, files } = await readSkill(lock, skill, fetched, lockedPath);
+
+        if (
+          latest &&
+          action.kind === "install" &&
+          (action.reason !== "update" || action.previous?.hash !== fields.hash)
+        ) {
+          fields.ref = await getCheckoutCommit(fetched.root);
+        }
+
+        return { action, fields, files };
+      } catch (error) {
+        if (latest && updates?.skipMissing && error instanceof MissingSkillError) {
+          return { missing: skill.name };
+        }
+
+        throw error;
+      }
+    })
+  );
+
+  return {
+    prepared: results.filter((result) => "action" in result),
+    missing: results.flatMap((result) => ("missing" in result ? [result.missing] : [])),
+  };
 }
 
 /**
@@ -246,18 +284,28 @@ async function writeCanonical(scope: Scope, name: string, files: SkillFile[]) {
   await writeSkillDirectory(target, files);
 }
 
-async function prepareSkill(
-  scope: Scope,
-  lock: SkillsLock,
-  action: PreparedSkill["action"],
-  cache: SourceCache
-): Promise<PreparedSkill> {
-  const { skill } = action;
+export function hasCommitPin({ source }: DeclaredSkill) {
+  return (
+    (source.type === "git" || source.type === "github" || source.type === "gitlab") &&
+    source.ref !== undefined &&
+    isCommitSha(source.ref)
+  );
+}
 
-  const ref = action.kind === "restore" ? action.locked.ref : skill.source.ref;
-
+export async function checkUpstream(lock: SkillsLock, skill: DeclaredSkill, cache: SourceCache) {
+  const ref = hasCommitPin(skill) ? undefined : skill.source.ref;
   const fetched = await cache.fetch(skill.source, ref);
-  const lockedPath = action.kind === "restore" ? action.locked.skillPath : undefined;
+  const { fields } = await readSkill(lock, skill, fetched, undefined);
+
+  return fields.hash !== lock.skills[skill.name]?.hash;
+}
+
+async function readSkill(
+  lock: SkillsLock,
+  skill: DeclaredSkill,
+  fetched: FetchedSource,
+  lockedPath: string | undefined
+) {
   const found = await findSkill(fetched, skill, lockedPath);
 
   if (skill.sourcePaths !== undefined && path.relative(fetched.root, found.dir) !== "") {
@@ -290,7 +338,7 @@ async function prepareSkill(
     sourceUrl: getLockSourceUrl(skill.source, lock.kind),
   };
 
-  return { action, fields, files };
+  return { fields, files };
 }
 
 /** Finds the skill in a fetched source. A restore looks first where the lock says it was. */
@@ -324,7 +372,7 @@ async function findSkill(
 
   const names = found.map((item) => item.name).join(", ") || "none";
 
-  throw new OperationError(
+  throw new MissingSkillError(
     `${skill.entry.source} has no skill named ${skill.sourceName}, which the manifest declares as ${skill.name}. Skills found: ${names}.`
   );
 }
