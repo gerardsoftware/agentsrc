@@ -1,5 +1,14 @@
 # agentsrc
 
+## 0.8.1
+
+### Patch Changes
+
+- f81f9c9: Check upstream skill content on install and advance changed commit pins on update. Keep
+  named updates scoped to the selected skills or MCP packages. Protect managed entries when a
+  manifest goes missing, validate imports and install flags before writing, and report usage and
+  reset failures in JSON.
+
 ## 0.8.0
 
 ### Minor Changes
