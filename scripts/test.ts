@@ -68,6 +68,10 @@ function isolation() {
       "/dev",
       "--proc",
       "/proc",
+      // /dev hides the outer directory when TMPDIR is on /dev/shm.
+      "--ro-bind",
+      Root,
+      Root,
       "--bind",
       Work,
       Work,

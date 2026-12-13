@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import { createTempDir } from "#test/support/temp.ts";
 
 import { findReusableRun, restoreArtifacts, reuseCi } from "../../.github/scripts/ci-artifacts.js";
 
@@ -111,8 +112,8 @@ test("does not reuse results for another commit associated with the PR", async (
 
 test("restores all six platforms from real artifact ZIPs", async () => {
   const { github, artifacts, target, commit } = fixture();
-  const directory = await mkdtemp(path.join(tmpdir(), "ci-restore-test-"));
-  const source = await mkdtemp(path.join(tmpdir(), "ci-upload-test-"));
+  const directory = await createTempDir();
+  const source = await createTempDir();
 
   try {
     const downloads = new Map();
@@ -201,7 +202,7 @@ test("restores all six platforms from real artifact ZIPs", async () => {
 });
 
 test("rejects artifact ZIPs containing paths outside the binary directory", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "ci-path-test-"));
+  const directory = await createTempDir();
 
   try {
     await writeFile(path.join(directory, "unexpected"), "not a binary");
