@@ -1,15 +1,47 @@
 import { beforeAll, expect, test } from "bun:test";
 import path from "node:path";
-import { stripVTControlCharacters } from "node:util";
 
-import { buildCli, createSandbox } from "#test/support/cli.ts";
+import { buildCli, cliInvocation, createSandbox } from "#test/support/cli.ts";
 import { serveRegistry } from "#test/support/registry.ts";
-import { readFileText } from "#test/support/temp.ts";
+import { readFileText, writeFiles } from "#test/support/temp.ts";
+import { driveTerminal } from "#test/support/terminal.ts";
 
-const Entry = path.resolve(import.meta.dirname, "../../dist/index.js");
 const TerminalTest = test.skipIf(process.platform === "win32");
 
 beforeAll(buildCli);
+
+TerminalTest(
+  "a terminal add leaves the home manifest and Claude configuration untouched",
+  async () => {
+    const sandbox = await createSandbox();
+    const manifest = 'agents = ["claude-code"]\n';
+    const config = '{"mcpServers":{"existing":{"command":"keep"}}}\n';
+    await writeFiles(sandbox.home, { ".agents/agents.toml": manifest, ".mcp.json": config });
+
+    const args = [
+      "mcp",
+      "add",
+      "--name",
+      "tracker",
+      "-a",
+      "claude-code",
+      "--",
+      "https://example.test/mcp",
+    ];
+
+    const result = await driveTerminal({
+      ...(await cliInvocation(sandbox.home, sandbox.project, args)),
+      answers: [],
+    });
+
+    expect(result.code, result.output).toBe(0);
+    expect(JSON.parse(await readFileText(sandbox.project, ".mcp.json"))).toEqual({
+      mcpServers: { tracker: { type: "http", url: "https://example.test/mcp" } },
+    });
+    expect(await readFileText(sandbox.home, ".agents/agents.toml")).toBe(manifest);
+    expect(await readFileText(sandbox.home, ".mcp.json")).toBe(config);
+  }
+);
 
 TerminalTest("a missing source can be entered interactively and keeps supplied flags", async () => {
   const result = await promptAdd(
@@ -153,41 +185,17 @@ async function promptAdd(
   env = {}
 ) {
   const sandbox = await createSandbox();
-  const executable = process.env.ARC_TEST_EXECUTABLE;
-  const command = executable ? [path.resolve(executable)] : ["node", Entry];
-  const decoder = new TextDecoder();
-  const pending = [...answers];
-  let output = "";
-  let offset = 0;
 
-  const child = Bun.spawn([...command, "mcp", "add", ...args], {
-    cwd: sandbox.project,
-    env: { HOME: sandbox.home, PATH: process.env.PATH, TERM: "xterm", ...env },
-    terminal: {
-      cols: 100,
-      rows: 24,
-      data(terminal, bytes) {
-        output += decoder.decode(bytes, { stream: true });
-        const [next] = pending;
-
-        if (next && stripVTControlCharacters(output.slice(offset)).includes(next[0])) {
-          offset = output.length;
-          pending.shift();
-          terminal.write(next[1]);
-        }
-      },
-    },
-    timeout: 5000,
-    killSignal: "SIGKILL",
+  const result = await driveTerminal({
+    ...(await cliInvocation(sandbox.home, sandbox.project, ["mcp", "add", ...args], env)),
+    answers,
   });
 
-  const code = await child.exited;
-  child.terminal?.close();
-  expect(pending, stripVTControlCharacters(output)).toHaveLength(0);
+  expect(result.pending, result.output).toHaveLength(0);
 
   return {
-    code,
-    output: stripVTControlCharacters(output),
+    code: result.code,
+    output: result.output,
     config: async () => JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers,
     manifest: Bun.file(path.join(sandbox.project, ".agents/agents.toml")),
   };

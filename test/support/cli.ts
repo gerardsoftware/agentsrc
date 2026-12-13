@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { testEnvironment } from "#test/support/environment.ts";
 import { createTempDir } from "#test/support/temp.ts";
 
 const run = promisify(execFile);
@@ -48,30 +49,35 @@ export async function createSandbox(detected: string[] = []): Promise<Sandbox> {
   };
 }
 
+/** Resolve the same working directory, environment and executable for pipes and terminals. */
+export async function cliInvocation(
+  home: string,
+  cwd: string,
+  args: string[],
+  overrides: Record<string, string> = {}
+) {
+  const directory = await realpath(cwd);
+  const relative = path.relative(await realpath(home), directory);
+
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error("CLI working directory is outside the sandbox.");
+  }
+
+  const command: [string, ...string[]] =
+    Executable === undefined ? ["node", Entry, ...args] : [path.resolve(Executable), ...args];
+
+  return { command, cwd: directory, env: { ...testEnvironment(home), ...overrides } };
+}
+
 async function runCli(
   args: string[],
   options: { cwd: string; home: string; env: Record<string, string> }
 ): Promise<CliResult> {
-  // Only what the CLI needs, so the developer's own harness settings cannot leak into a test.
-  const env = {
-    APPDATA: path.join(options.home, "AppData/Roaming"),
-    ComSpec: process.env.ComSpec,
-    HOME: options.home,
-    LOCALAPPDATA: path.join(options.home, "AppData/Local"),
-    PATH: process.env.PATH ?? "",
-    PATHEXT: process.env.PATHEXT,
-    SystemRoot: process.env.SystemRoot,
-    TEMP: options.home,
-    TMP: options.home,
-    USERPROFILE: options.home,
-    XDG_CACHE_HOME: path.join(options.home, ".cache"),
-    ...options.env,
-  };
+  const { command, cwd, env } = await cliInvocation(options.home, options.cwd, args, options.env);
+  const [program, ...parameters] = command;
 
   try {
-    const command = Executable === undefined ? "node" : path.resolve(Executable);
-    const parameters = Executable === undefined ? [Entry, ...args] : args;
-    const result = await run(command, parameters, { cwd: options.cwd, env });
+    const result = await run(program, parameters, { cwd, env });
 
     return { code: 0, stderr: result.stderr, stdout: result.stdout };
   } catch (error) {

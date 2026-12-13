@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import path from "node:path";
 
-import { buildCli, createSandbox } from "#test/support/cli.ts";
+import { buildCli, cliInvocation, createSandbox } from "#test/support/cli.ts";
 import type { Sandbox } from "#test/support/cli.ts";
 import { serveRegistry } from "#test/support/registry.ts";
 import { readFileText, writeFiles } from "#test/support/temp.ts";
@@ -10,7 +10,6 @@ import type { Answer } from "#test/support/terminal.ts";
 
 beforeAll(buildCli);
 
-const Entry = path.resolve(import.meta.dirname, "../../dist/index.js");
 const TerminalTest = test.skipIf(process.platform === "win32");
 const Enter = "\r";
 const Escape = "\u001B";
@@ -241,13 +240,8 @@ async function drive(
   answers: readonly Answer[],
   options: { env?: Record<string, string>; columns?: number } = {}
 ) {
-  const executable = process.env.ARC_TEST_EXECUTABLE;
-  const command = executable ? [path.resolve(executable)] : ["node", Entry];
-
   const result = await driveTerminal({
-    command: [...command, ...args],
-    cwd: sandbox.project,
-    env: { HOME: sandbox.home, PATH: process.env.PATH, TERM: "xterm", ...options.env },
+    ...(await cliInvocation(sandbox.home, sandbox.project, args, options.env)),
     answers,
     columns: options.columns,
   });

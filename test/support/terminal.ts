@@ -22,9 +22,19 @@ export async function driveTerminal(run: TerminalRun) {
   let output = "";
   let offset = 0;
 
-  const child = Bun.spawn(run.command, {
+  // Enter the fixture explicitly even if a PTY backend ignores the requested cwd.
+  const command = [
+    "/bin/sh",
+    "-c",
+    'cd "$1" || exit 1; shift; exec "$@"',
+    "arc-test",
+    run.cwd,
+    ...run.command,
+  ];
+
+  const child = Bun.spawn(command, {
     cwd: run.cwd,
-    env: run.env,
+    env: { TERM: "xterm", ...run.env },
     terminal: {
       cols: run.columns ?? 100,
       rows: 30,

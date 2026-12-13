@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { buildCli, createSandbox } from "#test/support/cli.ts";
+import { testEnvironment } from "#test/support/environment.ts";
 import { writeFiles } from "#test/support/temp.ts";
 import { driveTerminal } from "#test/support/terminal.ts";
 
@@ -19,14 +20,7 @@ test("the packed npm install provides working arc and agentsrc commands and supp
   const sandbox = await createSandbox();
 
   const env = {
-    ComSpec: process.env.ComSpec,
-    HOME: sandbox.home,
-    PATHEXT: process.env.PATHEXT,
-    SystemRoot: process.env.SystemRoot,
-    TEMP: sandbox.home,
-    TMP: sandbox.home,
-    USERPROFILE: sandbox.home,
-    PATH: process.env.PATH,
+    ...testEnvironment(sandbox.home),
     npm_config_cache: path.join(sandbox.home, ".npm-cache"),
   };
 
@@ -75,7 +69,7 @@ test("the packed npm install provides working arc and agentsrc commands and supp
         sandbox.project,
         archive,
       ],
-      { env }
+      { cwd: sandbox.project, env }
     );
     const bin = path.join(sandbox.project, "node_modules/.bin");
     const binaries = await readdir(bin);
@@ -135,7 +129,7 @@ test("the packed npm install provides working arc and agentsrc commands and supp
           "-i",
         ],
         cwd: sandbox.project,
-        env: { ...env, TERM: "xterm" },
+        env,
         answers: [["Filter:", "\u001B"]],
       });
 

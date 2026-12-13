@@ -2,6 +2,29 @@ import { mkdtemp, mkdir, readFile, readdir, readlink, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { resolveScope } from "#scope.ts";
+
+// Bun skips the repository preload when invoked from a subdirectory. Guard fixture imports too.
+const sandboxRoot = process.env.ARC_TEST_ROOT;
+
+if (
+  !sandboxRoot ||
+  path.resolve(import.meta.dirname, "../..") !== path.join(sandboxRoot, "work/repo")
+) {
+  throw new Error("Run bun run test so builds and tests use a disposable checkout.");
+}
+
+if (
+  tmpdir() !== path.join(sandboxRoot, "work/tmp") ||
+  resolveScope({ cwd: tmpdir(), global: false }).root !== tmpdir()
+) {
+  throw new Error(
+    "An unsafe temporary directory or ancestor manifest would redirect test projects."
+  );
+}
+
+export const TestRoot = sandboxRoot;
+
 const TempDirs = new Set<string>();
 
 /** Removes every temporary directory tracked by `trackTempDir` and `createTempDir`. */

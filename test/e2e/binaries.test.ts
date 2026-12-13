@@ -3,6 +3,9 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { createSandbox } from "#test/support/cli.ts";
+import { testEnvironment } from "#test/support/environment.ts";
+
 import packageJson from "../../package.json" with { type: "json" };
 
 const run = promisify(execFile);
@@ -17,8 +20,10 @@ test.skipIf(Executable === undefined).each(["agents", "agentsrc", "arc"])(
 
     const extension = process.platform === "win32" ? ".exe" : "";
     const executable = path.resolve(path.dirname(Executable), `${name}${extension}`);
-    const version = await run(executable, ["--version"]);
-    const help = await run(executable, ["init", "--help"]);
+    const sandbox = await createSandbox();
+    const options = { cwd: sandbox.project, env: testEnvironment(sandbox.home) };
+    const version = await run(executable, ["--version"], options);
+    const help = await run(executable, ["init", "--help"], options);
 
     expect(version.stdout.trim()).toBe(`arc v${packageJson.version}`);
     expect(help.stdout).toContain("--skill");

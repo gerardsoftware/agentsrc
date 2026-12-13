@@ -19,11 +19,17 @@ Before submitting a change, run:
 
 ```bash
 bun run format:check
-bun test
+bun run test
 bun run lint
 bun run typecheck
 bun run build
 ```
+
+Use `bun run test` to run tests in a disposable copy. Pass filters after the command, for example
+`bun run test test/e2e/mcp-add-prompt.test.ts`. Direct `bun test` stops before loading tests.
+
+Linux requires Bubblewrap (`bwrap`) with user namespaces enabled. macOS uses `sandbox-exec`. On
+Windows, use a GitHub-hosted runner or a disposable Linux VM.
 
 Run `bun run dev skills list -i` to work on the interactive lists.
 

@@ -32,7 +32,7 @@
     "lint:fix": "bun run --bun oxlint --fix .",
     "typecheck": "bun check",
     "prepare": "lefthook install",
-    "test": "bun test",
+    "test": "bun run scripts/test.ts",
     "dev": "bun run ./src/index.ts",
     "changeset": "changeset",
     "version-packages": "changeset version && bun install --lockfile-only --ignore-scripts",
