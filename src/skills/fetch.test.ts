@@ -1,3 +1,4 @@
+import "#test/support/temp.ts";
 import { afterAll, expect, test } from "bun:test";
 import { lstat, readFile, stat } from "node:fs/promises";
 import path from "node:path";

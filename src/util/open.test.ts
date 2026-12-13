@@ -1,3 +1,4 @@
+import "#test/support/temp.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 
 import { openInEditor } from "#util/open.ts";
