@@ -11,7 +11,7 @@
       "outputs": ["release/*.sha256", "release/*.tar.gz"]
     },
     "test": {
-      "env": ["RUNNER_ENVIRONMENT", "ARC_TEST_ARCHIVE_SHA256", "ARC_TEST_EXECUTABLE"],
+      "env": ["ARC_TEST_ARCHIVE_SHA256", "ARC_TEST_EXECUTABLE"],
       "inputs": ["$TURBO_DEFAULT$", "!CHANGELOG.md", "!.changeset/*.md"]
     }
   }

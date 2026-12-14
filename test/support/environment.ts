@@ -1,15 +1,16 @@
 import path from "node:path";
 
 /** Allow only platform essentials. Provider overrides, Git hooks and credentials stay outside. */
-export function testEnvironment(home: string, temp = home) {
+export function testEnvironment(parent: NodeJS.ProcessEnv, home: string, temp = home) {
   return {
     APPDATA: path.join(home, "AppData/Roaming"),
-    ComSpec: process.env.ComSpec,
+    ComSpec: parent.ComSpec,
+    GIT_CONFIG_NOSYSTEM: "1",
     HOME: home,
     LOCALAPPDATA: path.join(home, "AppData/Local"),
-    PATH: process.env.PATH ?? "",
-    PATHEXT: process.env.PATHEXT,
-    SystemRoot: process.env.SystemRoot,
+    PATH: parent.PATH ?? "",
+    PATHEXT: parent.PATHEXT,
+    SystemRoot: parent.SystemRoot,
     TEMP: temp,
     TMP: temp,
     TMPDIR: temp,

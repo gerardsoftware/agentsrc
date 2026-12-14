@@ -21,7 +21,7 @@ test.skipIf(Executable === undefined).each(["agents", "agentsrc", "arc"])(
     const extension = process.platform === "win32" ? ".exe" : "";
     const executable = path.resolve(path.dirname(Executable), `${name}${extension}`);
     const sandbox = await createSandbox();
-    const options = { cwd: sandbox.project, env: testEnvironment(sandbox.home) };
+    const options = { cwd: sandbox.project, env: testEnvironment(process.env, sandbox.home) };
     const version = await run(executable, ["--version"], options);
     const help = await run(executable, ["init", "--help"], options);
 

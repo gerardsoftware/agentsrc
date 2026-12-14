@@ -11,7 +11,7 @@ const TerminalTest = test.skipIf(process.platform === "win32");
 beforeAll(buildCli);
 
 TerminalTest(
-  "a terminal add leaves the home manifest and Claude configuration untouched",
+  "an explicit URL after the separator adds a remote server only to the project",
   async () => {
     const sandbox = await createSandbox();
     const manifest = 'agents = ["claude-code"]\n';
@@ -137,18 +137,6 @@ TerminalTest("a malformed URL fails before asking for a server name", async () =
   expect(await result.manifest.exists()).toBe(false);
 });
 
-TerminalTest("an explicit URL after the separator stays a remote server", async () => {
-  const result = await promptAdd(
-    ["--name", "tracker", "-a", "claude-code", "--", "https://example.test/mcp"],
-    []
-  );
-
-  expect(result.code).toBe(0);
-  expect(await result.config()).toEqual({
-    tracker: { type: "http", url: "https://example.test/mcp" },
-  });
-});
-
 TerminalTest("cancelling after entering an executable leaves the manifest absent", async () => {
   const result = await promptAdd(
     ["local-db", "-a", "claude-code", "--"],
@@ -163,12 +151,18 @@ TerminalTest("cancelling after entering an executable leaves the manifest absent
   expect(await result.manifest.exists()).toBe(false);
 });
 
-TerminalTest("--yes and CI skip prompts even with a terminal", async () => {
-  const results = await Promise.all([promptAdd(["--yes"], []), promptAdd([], [], { CI: "1" })]);
-  const manifestsExist = await Promise.all(results.map(({ manifest }) => manifest.exists()));
+TerminalTest("--yes skips prompts in a terminal", async () => {
+  const result = await promptAdd(["--yes"], []);
 
-  expect(results.map(({ code }) => code)).toEqual([2, 2]);
-  expect(manifestsExist).toEqual([false, false]);
+  expect(result.code).toBe(2);
+  expect(await result.manifest.exists()).toBe(false);
+});
+
+TerminalTest("CI skips prompts in a terminal", async () => {
+  const result = await promptAdd([], [], { CI: "1" });
+
+  expect(result.code).toBe(2);
+  expect(await result.manifest.exists()).toBe(false);
 });
 
 test("a missing executable in a non-terminal fails before writing the manifest", async () => {

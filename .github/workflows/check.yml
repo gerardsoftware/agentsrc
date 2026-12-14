@@ -73,8 +73,6 @@ jobs:
       - run: bun run format:check
       - run: bun run lint
       - run: bun run typecheck
-      - name: Set up Bubblewrap
-        run: bash .github/scripts/setup-bubblewrap.sh
       - run: bun run turbo run test -- --timeout 15000
       - run: bun run turbo run build
       - run: npm pack --ignore-scripts
@@ -147,9 +145,6 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           tar -xzf "release/agentsrc-v${version}-${{ matrix.platform }}.tar.gz" -C release
-      - name: Set up Bubblewrap
-        if: runner.os == 'Linux'
-        run: bash .github/scripts/setup-bubblewrap.sh
       - name: Test the release executable
         run: bun run turbo run test -- test/e2e --timeout 30000
         env:

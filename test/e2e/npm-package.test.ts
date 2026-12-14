@@ -20,7 +20,7 @@ test("the packed npm install provides working arc and agentsrc commands and supp
   const sandbox = await createSandbox();
 
   const env = {
-    ...testEnvironment(sandbox.home),
+    ...testEnvironment(process.env, sandbox.home),
     npm_config_cache: path.join(sandbox.home, ".npm-cache"),
   };
 

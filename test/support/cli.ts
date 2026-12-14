@@ -26,8 +26,12 @@ export interface Sandbox {
   agentsIn: (cwd: string, args: string[], env?: Record<string, string>) => Promise<CliResult>;
 }
 
-/** Builds the CLI once per test file. Call it in `beforeAll`. */
+/** The disposable checkout starts without dist. Reuse the first build across test files. */
 export async function buildCli() {
+  if (await Bun.file(Entry).exists()) {
+    return;
+  }
+
   await run("bun", ["run", "build"], { cwd: path.resolve(import.meta.dirname, "..", "..") });
 }
 
@@ -66,7 +70,7 @@ export async function cliInvocation(
   const command: [string, ...string[]] =
     Executable === undefined ? ["node", Entry, ...args] : [path.resolve(Executable), ...args];
 
-  return { command, cwd: directory, env: { ...testEnvironment(home), ...overrides } };
+  return { command, cwd: directory, env: { ...testEnvironment(process.env, home), ...overrides } };
 }
 
 async function runCli(
