@@ -1,6 +1,7 @@
 import { Crust, CrustError, defineExtension, defineExtensionId } from "@crustjs/core";
 import { didYouMean, help, version } from "@crustjs/extensions";
 
+import { GuideCommand } from "#commands/guide.ts";
 import { InitCommand } from "#commands/init.ts";
 import { createMcpCommand } from "#commands/mcp/index.ts";
 import { SkillsCommand } from "#commands/skills/index.ts";
@@ -30,6 +31,12 @@ export async function runCli(argv: string[]) {
         (failure instanceof CrustError && UsageErrorCodes.has(failure.code));
 
       const message = failure instanceof Error ? failure.message : String(failure);
+
+      if (context.commandPath[1] === "guide" && hasFlag(argv, "json")) {
+        Ui.json({ errors: [message] });
+
+        return true;
+      }
 
       if (failure instanceof CrustError && hasFlag(argv, "json")) {
         const [, command, action] = context.commandPath;
@@ -64,7 +71,14 @@ export async function runCli(argv: string[]) {
     version: packageJson.version,
   })
     .extend(exitCode, help(), version(), didYouMean())
-    .add(InitCommand, SyncCommand, SkillsCommand, createMcpCommand(argv), UsageCommand);
+    .add(
+      InitCommand,
+      SyncCommand,
+      SkillsCommand,
+      createMcpCommand(argv),
+      UsageCommand,
+      GuideCommand
+    );
 
   const code = await Ui.withLedger(async () => {
     const result = await app.execute({ argv });

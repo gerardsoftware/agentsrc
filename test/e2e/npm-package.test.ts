@@ -100,6 +100,14 @@ test("the packed npm install provides working arc and agentsrc commands and supp
         ? [path.join(path.dirname(npm), "node_modules/npm/bin/npx-cli.js")]
         : [];
 
+    const setup = await run(npxCommand, [...npxPrefix, "--offline", "agentsrc", "guide", "setup"], {
+      cwd: sandbox.project,
+      env,
+    });
+
+    expect(setup.stdout).toContain("arc init");
+    expect(setup.stdout).toContain("arc sync");
+
     const npx = await run(
       npxCommand,
       [...npxPrefix, "--offline", "--yes", `file:${archive}`, "--version"],

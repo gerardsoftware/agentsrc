@@ -12,8 +12,20 @@ Keep your agent skills and MCP servers in one configuration file.
 | Antigravity | ✅     | ✅          | ✅    |
 | Pi          | ✅     | ✅          | ❌    |
 | oh-my-pi    | ✅     | ✅          | ✅    |
+| T3 Code     | ❌     | Global only | ❌    |
 
 ## Installation
+
+### For Agents
+
+Paste this into your coding agent.
+
+```md
+Set up `agentsrc` for this project. Install it with npm as a dev dependency. Run
+`npx agentsrc guide setup` and follow the instructions.
+```
+
+### Manual Installation
 
 Install with npm (Node 24 or later):
 
@@ -41,20 +53,6 @@ arc mcp add npm:@upstash/context7-mcp
 
 The selected skills and Context7 MCP server are now installed for your coding agents.
 
-## Interactive Mode
-
-Add `-i` to `list`, `update`, or `remove` to work from a list instead of typing names:
-
-```bash
-arc skills list -i
-arc skills update -i
-arc mcp remove -i
-```
-
-Type to filter by name or description. `update -i` and `remove -i` let you check several entries
-with Space. `list -i` shows an entry's details; from there, press `e` to edit it, `o` to show it in
-your file manager, `u` to update it, or `d` to remove it. Press Escape to go back or quit.
-
 ## Configuration
 
 The configuration file lives in `.agents/agents.toml`, and typically looks like:
@@ -69,35 +67,8 @@ web-design-guidelines = "vercel-labs/agent-skills"
 package = "npm:@upstash/context7-mcp"
 ```
 
-Use `extends` to share configuration from local files or URLs. See the
-[configuration overview](docs/configuration.md) for scope, agent selection, and inheritance.
-
-### Local Configuration
-
-Use `--local` to keep skills and MCP servers private to your checkout. agentsrc writes them to
-`.agents/agents.local.toml` and keeps their files out of Git:
-
-```bash
-arc skills add vercel-labs/agent-skills --local
-arc sync
-```
-
-`arc sync` applies the shared and local manifests. See
-[local configuration](docs/configuration.md#local-configuration).
-
-### Global Scope
-
-Use the `-g` flag to manage `~/.agents/agents.toml` and install skills and servers for use across
-projects:
-
-```bash
-arc init -g
-arc skills add vercel-labs/agent-skills -g
-arc sync -g
-```
-
-Project and global configuration are managed separately. Project configuration does not
-automatically inherit global configuration.
+Use `--local` for private settings in this checkout or `-g` for settings across projects. See
+[Configuration](docs/configuration.md) for agent selection and shared manifests.
 
 ## Common Commands
 
@@ -108,26 +79,20 @@ automatically inherit global configuration.
 | Update | `arc skills update [names...]` | `arc mcp update [names...]`              |
 | Remove | `arc skills remove <names...>` | `arc mcp remove <names...>`              |
 
-You can also check subscription allowances for your signed-in accounts:
-
-```bash
-arc usage
-```
-
-See [account limits](docs/account-limits.md) for account support and banked resets.
+Add `-i` to `list`, `update`, or `remove` to select entries interactively. Run `arc usage` to check
+your subscription limits.
 
 ## Documentation
 
-- [Configuration](docs/configuration.md): manifest structure, scope, agent selection, sharing, and
-  CI.
-- [Skills](docs/skills.md): imports, sources, configuration, commands, and Vercel Skills CLI
-  compatibility.
-- [MCP servers](docs/mcp.md): imports, configuration, authentication, commands, and agent
-  compatibility.
-- [Account limits](docs/account-limits.md): allowances, authentication, and reset claims.
-- [Contributing](CONTRIBUTING.md): development and releases.
+Run `arc guide` for the built-in guide or `arc <command> --help` for command options.
 
-Run `arc --help` or `arc <command> --help` for command options.
+- [Setup](docs/setup.md) — Initialize a project and configure Git hooks.
+- [Skills](docs/skills.md) — Install, update, and share skills.
+- [MCP servers](docs/mcp.md) — Connect servers and manage authentication.
+- [Configuration](docs/configuration.md) — Choose agents and manage shared and private settings.
+- [CI](docs/ci.md) — Verify a checkout or install on a fresh runner.
+- [Usage](docs/usage.md) — Check allowances and claim banked resets.
+- [Contributing](CONTRIBUTING.md) — Develop and release agentsrc.
 
 ## License
 

@@ -21,6 +21,7 @@ try {
     [
       ".github/scripts",
       "bunfig.toml",
+      "docs",
       "LICENSE",
       "node_modules",
       "package.json",
