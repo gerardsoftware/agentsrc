@@ -1,5 +1,23 @@
 # agentsrc
 
+## 0.9.0
+
+### Minor Changes
+
+- d0a46b8: Use `arc sync --no-update` to skip skill update checks and `--no-ci` to skip sync in CI. Sync now
+  skips unnecessary installation work and preserves unchanged lockfiles.
+
+  Run `arc guide` to list built-in references and `arc guide setup` for project setup instructions.
+
+### Patch Changes
+
+- 4a50fa4: Arc now removes temporary configuration files when a write fails and stops oversized skill downloads
+  as soon as they exceed the 10 MiB limit.
+- 2adcdb1: Arc now checks GitHub skills for updates with one shared file listing per repository and ref. For
+  project skills, sync can download individual files when line endings make a change hard to identify.
+  Arc falls back to Git when it cannot verify the result.
+- 4a50fa4: The Windows executables now show the Arc icon in File Explorer.
+
 ## 0.8.1
 
 ### Patch Changes
