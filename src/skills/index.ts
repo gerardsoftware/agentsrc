@@ -26,6 +26,7 @@ import type { SkillEntry } from "#manifest/schema.ts";
 import { agentsLockPath, manifestPath, skillsDir, skillsLockPath } from "#scope.ts";
 import type { Scope } from "#scope.ts";
 import {
+  canSkipUpdate,
   checkUpstream,
   applySkills,
   reportSkillChanges,
@@ -810,13 +811,7 @@ function warnChangedSources(prepared: PreparedSkill[]) {
 function isUpToDate(item: PreparedSkill) {
   const { action } = item;
 
-  if (action.kind !== "install" || action.reason !== "update" || action.state !== "ok") {
-    return false;
-  }
-
-  const { previous } = action;
-
-  return previous !== undefined && previous.hash === item.fields.hash;
+  return canSkipUpdate(action) && getPinnedEntry(item)?.hash === item.fields.hash;
 }
 
 function warnAboutHarnesses(plan: SkillPlan) {

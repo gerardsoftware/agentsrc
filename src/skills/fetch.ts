@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { gunzipSync, inflateRawSync } from "node:zlib";
@@ -10,6 +10,8 @@ import { OperationError } from "#errors.ts";
 import { displayPath } from "#ledger.ts";
 import { isInside } from "#lock/hash.ts";
 import { parseFrontmatter } from "#skills/discover.ts";
+import { createGitHubLookup } from "#skills/github.ts";
+import type { GitHubRequest } from "#skills/github.ts";
 import { getOwnerRepo, isCommitSha, isGitHubHost } from "#skills/source.ts";
 import type { ParsedSource } from "#skills/source.ts";
 import { Ui } from "#ui.ts";
@@ -59,10 +61,51 @@ export async function fetchSource(
 }
 
 /** Fetches each source and ref once per command, and removes every fetch at the end. */
-export function createSourceCache(signal?: AbortSignal) {
+export function createSourceCache(signal?: AbortSignal, request?: GitHubRequest) {
   const fetches = new Map<string, Promise<FetchedSource>>();
+  const lookup = createGitHubLookup(signal, request);
+  let config: Promise<[GitResult, GitResult]> | undefined;
 
   return {
+    async github(
+      source: ParsedSource,
+      ref: string | undefined,
+      skillPath: string,
+      sourceName: string
+    ) {
+      // Git may fetch a mirror or transform the checked-out files. Read its settings once.
+      config ??= Promise.all([
+        git(["config", "--null", "--list"], signal),
+        git(["var", "GIT_ATTR_SYSTEM"], signal),
+      ]);
+      const [result, system] = await config;
+      const xdg = process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
+
+      if (
+        !result.isOk ||
+        existsSync(path.join(xdg, "git", "attributes")) ||
+        (process.env.GIT_ATTR_NOSYSTEM !== "1" &&
+          (!system.isOk || existsSync(system.stdout.trim())))
+      ) {
+        return;
+      }
+
+      for (const setting of result.stdout.split("\0")) {
+        const [key, value = ""] = setting.split("\n");
+
+        if (
+          (key?.startsWith("url.") && key.endsWith(".insteadof") && source.url.startsWith(value)) ||
+          key === "core.attributesfile" ||
+          (key === "core.eol" && value.toLowerCase() === "crlf") ||
+          (key === "core.autocrlf" && !/^(?:false|no|off|0|input)$/iu.test(value))
+        ) {
+          return;
+        }
+      }
+
+      return await lookup(source, ref, skillPath, sourceName);
+    },
+
     async dispose() {
       const settled = await Promise.allSettled(fetches.values());
       fetches.clear();

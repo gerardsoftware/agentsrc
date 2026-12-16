@@ -12,6 +12,7 @@ import {
   computeLegacySkillFolderHash,
   computeSkillFolderHash,
 } from "#lock/hash.ts";
+import type { SkillFile } from "#lock/hash.ts";
 import { hashLockedFiles, readSkillsLock } from "#lock/skills-lock.ts";
 import type { LockedSkill, SkillsLock } from "#lock/skills-lock.ts";
 import type { ManifestLocation } from "#manifest/load.ts";
@@ -24,6 +25,8 @@ import {
   renameSkillFiles,
   sanitizeName,
 } from "#skills/discover.ts";
+import { fingerprintProject } from "#skills/project-check.ts";
+import type { ProjectSnapshot } from "#skills/project-check.ts";
 import { getLockSource, getLockSourceType, parseSource, sanitizeSubpath } from "#skills/source.ts";
 import type { ParsedSource } from "#skills/source.ts";
 import { Ui } from "#ui.ts";
@@ -32,6 +35,8 @@ import type { Workspace } from "#workspace.ts";
 
 /** A skill that the resolved manifest declares. */
 export interface DeclaredSkill {
+  /** Verified canonical project files, hashed for this action only. */
+  snapshot?: ProjectSnapshot;
   /** The installed name: the manifest key. */
   name: string;
   entry: SkillEntry;
@@ -184,19 +189,15 @@ export async function planSkills(
   const declaredNames = new Set(declared.map((skill) => skill.name));
   const problems = getLockProblems(workspace, lock, declared);
 
-  const states = await Promise.all(declared.map((skill) => getInstalledState(scope, lock, skill)));
+  const actions = await Promise.all(
+    declared.map((skill) => planSkill(workspace, lock, skill, options))
+  );
 
-  const actions: SkillAction[] = declared.map((skill, index) => {
-    const locked = lock.skills[skill.name];
-    const state = states[index] ?? "missing";
-    const action = chooseAction(skill, locked, state, options);
-
+  for (const action of actions) {
     if (action.kind === "restore" && action.state === "modified") {
-      problems.push(`${skill.name} was modified: its files do not match ${lock.file}.`);
+      problems.push(`${action.skill.name} was modified: its files do not match ${lock.file}.`);
     }
-
-    return action;
-  });
+  }
 
   const removed = [...managed]
     .filter((name) => !declaredNames.has(name) && !options.skipped?.has(name))
@@ -334,61 +335,84 @@ function assertSkillTargetsFree(
   }
 }
 
-/** How the installed copy of `name` compares with its lock entry. */
-async function getInstalledState(scope: Scope, lock: SkillsLock, skill: DeclaredSkill) {
-  return await getDirectoryState(
-    getSkillSourceDir(scope, skill),
-    lock,
-    skill.name,
-    lock.skills[skill.name],
-    skill.sourcePaths !== undefined
-  );
+async function planSkill(
+  { scope, flags }: Workspace,
+  lock: SkillsLock,
+  skill: DeclaredSkill,
+  options: { force: boolean; refresh: Set<string> }
+): Promise<SkillAction> {
+  const installed = await inspectDirectory(getSkillSourceDir(scope, skill), lock, skill);
+  const action = chooseAction(skill, lock.skills[skill.name], installed.state, options);
+
+  // Only unchanged declarations can use the pre-install files for an upstream check.
+  if (
+    !flags.frozen &&
+    scope.kind === "project" &&
+    skill.source.type === "github" &&
+    lock.skills[skill.name]?.skillPath &&
+    installed.state === "ok" &&
+    (action.kind === "keep" || (action.kind === "install" && action.reason === "update"))
+  ) {
+    const snapshot = fingerprintProject(installed.files, skill.name, skill.sourceName);
+
+    return { ...action, skill: { ...skill, snapshot } };
+  }
+
+  return action;
 }
 
 async function getDirectoryState(
   dir: string,
   lock: SkillsLock,
-  name: string,
-  locked: LockedSkill | undefined,
-  inPlace: boolean
+  skill: DeclaredSkill
 ): Promise<InstalledState> {
+  const installed = await inspectDirectory(dir, lock, skill);
+
+  return installed.state;
+}
+
+async function inspectDirectory(
+  dir: string,
+  lock: SkillsLock,
+  skill: DeclaredSkill
+): Promise<{ state: "ok"; files: SkillFile[] } | { state: "modified" | "missing" }> {
+  const { name } = skill;
+  const locked = lock.skills[name];
+
   if (!existsSync(path.join(dir, "SKILL.md"))) {
-    return "missing";
+    return { state: "missing" };
   }
 
   // An entry without a hash cannot be checked, so its files are not trusted.
   if (locked === undefined || locked.hash === "") {
-    return "modified";
+    return { state: "modified" };
   }
 
   try {
     const files = await collectSkillFiles(dir);
+
     // The global lock hashes a renamed skill with its source name, so the rename is undone first.
-    const isRenamedGlobal = !inPlace && lock.kind === "global" && locked.skillName !== undefined;
+    const isRenamedGlobal =
+      skill.sourcePaths === undefined && lock.kind === "global" && locked.skillName !== undefined;
+
     const hashed = isRenamedGlobal ? renameSkillFiles(files, locked.skillName ?? name) : files;
 
     return hashLockedFiles(lock.kind, locked.sourceType, hashed) === locked.hash
-      ? "ok"
-      : "modified";
+      ? { state: "ok", files }
+      : { state: "modified" };
   } catch {
-    return "modified";
+    return { state: "modified" };
   }
 }
 
 /** Content status across the canonical directory and the selected harnesses. */
 export async function getSkillState(scope: Scope, lock: SkillsLock, skill: DeclaredSkill) {
-  const locked = lock.skills[skill.name];
-
   const paths = new Set([
     ...getSkillPaths(scope, skill.name, skill.targets),
     getSkillSourceDir(scope, skill),
   ]);
 
-  const states = await Promise.all(
-    [...paths].map((dir) =>
-      getDirectoryState(dir, lock, skill.name, locked, skill.sourcePaths !== undefined)
-    )
-  );
+  const states = await Promise.all([...paths].map((dir) => getDirectoryState(dir, lock, skill)));
 
   if (states.includes("missing")) {
     return "missing";
@@ -697,7 +721,7 @@ async function planLinks(
           return "modified";
         }
 
-        return await getDirectoryState(target, lock, name, locked, skill.sourcePaths !== undefined);
+        return await getDirectoryState(target, lock, skill);
       }
     })
   );

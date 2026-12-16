@@ -289,12 +289,8 @@ async function searchSkills(root: string, subpath: string | undefined, options: 
   const isInstalledCopy = (skill: DiscoveredSkill) => {
     const relative = path.relative(root, skill.dir).split(path.sep).join("/");
 
-    const isInAgentDir = AgentSkillDirs.some(
-      (dir) => relative === dir || relative.startsWith(`${dir}/`)
-    );
-
     return (
-      isInAgentDir &&
+      isAgentSkillDir(relative) &&
       (lockedNames.has(normalizeSkillName(skill.name)) ||
         lockedNames.has(normalizeSkillName(path.basename(skill.dir))))
     );
@@ -449,6 +445,10 @@ async function hasSkillFile(dir: string) {
   } catch {
     return false;
   }
+}
+
+export function isAgentSkillDir(relative: string) {
+  return AgentSkillDirs.some((dir) => relative === dir || relative.startsWith(`${dir}/`));
 }
 
 /** Skills in the source's own `skills-lock.json`: skills it has installed, not ones it publishes. */

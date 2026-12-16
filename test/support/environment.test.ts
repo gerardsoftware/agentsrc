@@ -8,6 +8,7 @@ describe("testEnvironment", () => {
     expect(testEnvironment({}, "home")).toStrictEqual({
       APPDATA: path.join("home", "AppData", "Roaming"),
       ComSpec: undefined,
+      GIT_ATTR_NOSYSTEM: "1",
       GIT_CONFIG_NOSYSTEM: "1",
       HOME: "home",
       LOCALAPPDATA: path.join("home", "AppData", "Local"),
@@ -45,6 +46,7 @@ describe("testEnvironment", () => {
     expect(testEnvironment(parent, "home", "tmp")).toStrictEqual({
       APPDATA: path.join("home", "AppData", "Roaming"),
       ComSpec: "cmd.exe",
+      GIT_ATTR_NOSYSTEM: "1",
       GIT_CONFIG_NOSYSTEM: "1",
       HOME: "home",
       LOCALAPPDATA: path.join("home", "AppData", "Local"),

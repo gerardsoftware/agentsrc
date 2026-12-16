@@ -5,6 +5,7 @@ export function testEnvironment(parent: NodeJS.ProcessEnv, home: string, temp = 
   return {
     APPDATA: path.join(home, "AppData/Roaming"),
     ComSpec: parent.ComSpec,
+    GIT_ATTR_NOSYSTEM: "1",
     GIT_CONFIG_NOSYSTEM: "1",
     HOME: home,
     LOCALAPPDATA: path.join(home, "AppData/Local"),

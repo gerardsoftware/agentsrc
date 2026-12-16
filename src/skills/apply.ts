@@ -20,6 +20,8 @@ import { getCheckoutCommit } from "#skills/fetch.ts";
 import type { FetchedSource, SourceCache } from "#skills/fetch.ts";
 import { getCanonicalDir, getSkillPaths, getSkillSourceDir } from "#skills/plan.ts";
 import type { DeclaredSkill, SkillAction, SkillPlan } from "#skills/plan.ts";
+import { compareProject } from "#skills/project-check.ts";
+import type { CheckResult } from "#skills/project-check.ts";
 import { getLockSource, getLockSourceType, getLockSourceUrl, isCommitSha } from "#skills/source.ts";
 import { Ui } from "#ui.ts";
 
@@ -59,10 +61,19 @@ export async function prepareSkills(
   );
 
   const results = await Promise.all(
-    pending.map(async (action): Promise<PreparedSkill | { missing: string }> => {
+    pending.map(async (action): Promise<PreparedSkill | { missing: string } | undefined> => {
       const { skill } = action;
       const latest = updates?.names.has(skill.name) && hasCommitPin(skill);
       const ref = action.kind === "restore" ? action.locked.ref : skill.source.ref;
+
+      if (
+        updates &&
+        canSkipUpdate(action) &&
+        (await checkGitHub(lock, skill, cache, "update")) === "current"
+      ) {
+        return;
+      }
+
       const fetched = await cache.fetch(skill.source, latest ? undefined : ref);
       const lockedPath = action.kind === "restore" ? action.locked.skillPath : undefined;
 
@@ -89,8 +100,10 @@ export async function prepareSkills(
   );
 
   return {
-    prepared: results.filter((result) => "action" in result),
-    missing: results.flatMap((result) => ("missing" in result ? [result.missing] : [])),
+    prepared: results.filter((result) => result !== undefined && "action" in result),
+    missing: results.flatMap((result) =>
+      result !== undefined && "missing" in result ? [result.missing] : []
+    ),
   };
 }
 
@@ -284,6 +297,11 @@ async function writeCanonical(scope: Scope, name: string, files: SkillFile[]) {
   await writeSkillDirectory(target, files);
 }
 
+/** A matching upstream hash cannot replace missing or modified installed files. */
+export function canSkipUpdate(action: PreparedSkill["action"]) {
+  return action.kind === "install" && action.reason === "update" && action.state === "ok";
+}
+
 export function hasCommitPin({ source }: DeclaredSkill) {
   return (
     (source.type === "git" || source.type === "github" || source.type === "gitlab") &&
@@ -292,7 +310,55 @@ export function hasCommitPin({ source }: DeclaredSkill) {
   );
 }
 
+async function checkGitHub(
+  lock: SkillsLock,
+  skill: DeclaredSkill,
+  cache: SourceCache,
+  operation: "check" | "update"
+): Promise<CheckResult> {
+  const locked = lock.skills[skill.name];
+
+  if (skill.source.type !== "github" || !locked?.skillPath) {
+    return "unknown";
+  }
+
+  if (lock.kind === "project" && !skill.snapshot) {
+    return "unknown";
+  }
+
+  if (lock.kind === "global" && (locked.skillPath === "SKILL.md" || !isCommitSha(locked.hash))) {
+    return "unknown";
+  }
+
+  const ref = hasCommitPin(skill) ? undefined : skill.source.ref;
+  const folder = await cache.github(skill.source, ref, locked.skillPath, skill.sourceName);
+
+  if (!folder) {
+    return "unknown";
+  }
+
+  if (lock.kind === "project" && skill.snapshot) {
+    return await compareProject(
+      skill.snapshot,
+      folder.files,
+      operation === "check" ? folder.fetchBlob : undefined
+    );
+  }
+
+  if (!folder.hash) {
+    return "unknown";
+  }
+
+  return folder.hash === locked.hash ? "current" : "outdated";
+}
+
 export async function checkUpstream(lock: SkillsLock, skill: DeclaredSkill, cache: SourceCache) {
+  const result = await checkGitHub(lock, skill, cache, "check");
+
+  if (result !== "unknown") {
+    return result === "outdated";
+  }
+
   const ref = hasCommitPin(skill) ? undefined : skill.source.ref;
   const fetched = await cache.fetch(skill.source, ref);
   const { fields } = await readSkill(lock, skill, fetched, undefined);

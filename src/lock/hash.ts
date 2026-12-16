@@ -198,7 +198,7 @@ export function isInside(root: string, target: string) {
 }
 
 /** A file is text when it has no NUL byte. Text files get CRLF replaced by LF. */
-function normalizeLineEndings(content: Buffer) {
+export function normalizeLineEndings(content: Buffer) {
   if (content.includes(0) || !content.includes("\r\n")) {
     return content;
   }
@@ -243,6 +243,10 @@ function writeTree(tree: TreeNode): Buffer {
   );
 
   return hashGitObject("tree", body);
+}
+
+export function hashGitBlob(content: Buffer) {
+  return hashGitObject("blob", content).toString("hex");
 }
 
 function hashGitObject(type: "blob" | "tree", body: Buffer) {
