@@ -87,7 +87,7 @@ function configFile(scope: Scope) {
     : path.join(scope.root, ".pi", "mcp.json");
 }
 
-async function listServers(scope: Scope): Promise<HarnessServer[]> {
+async function listServers(scope: Scope): Promise<Array<HarnessServer>> {
   const file = configFile(scope);
   const text = await readText(file);
 
@@ -157,7 +157,7 @@ function inexpressible(name: string, reason: string) {
 }
 
 /** Leaves an empty list or table out of the rendered entry. */
-function withEntries(key: string, value: string[] | Record<string, string>) {
+function withEntries(key: string, value: Array<string> | Record<string, string>) {
   return Object.keys(value).length === 0 ? {} : { [key]: value };
 }
 

@@ -27,7 +27,7 @@ type ResetUi = Pick<
 
 const SoonMs = 12 * 3_600_000;
 
-export function availableResets(credits: Credit[], now: number) {
+export function availableResets(credits: Array<Credit>, now: number) {
   return credits
     .filter(
       (credit) =>
@@ -39,7 +39,7 @@ export function availableResets(credits: Credit[], now: number) {
 }
 
 export function resetWarnings(snapshot: Snapshot, credit: Credit, now: number) {
-  const warnings: string[] = [];
+  const warnings: Array<string> = [];
 
   const covered = snapshot.windows.filter(
     (window) => window.id && credit.restores?.includes(window.id)
@@ -245,7 +245,12 @@ export function validateResetOptions(options: ResetOptions, interactive: boolean
   }
 }
 
-async function chooseCredit(credits: Credit[], options: ResetOptions, ui: ResetUi, now: number) {
+async function chooseCredit(
+  credits: Array<Credit>,
+  options: ResetOptions,
+  ui: ResetUi,
+  now: number
+) {
   if (options.next) {
     return credits[0] ?? null;
   }

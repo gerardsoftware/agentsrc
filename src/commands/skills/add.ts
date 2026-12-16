@@ -30,7 +30,7 @@ interface AddSkillFlags {
   force?: boolean | undefined;
   list: boolean | undefined;
   rename: string | undefined;
-  skill: string[] | undefined;
+  skill: Array<string> | undefined;
 }
 
 /** Builds the options of `skills add <source>` and of `skills install <source>`. */

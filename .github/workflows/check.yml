@@ -70,9 +70,7 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ env.CI_TOOLCHAIN }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-${{ runner.arch }}-${{ env.CI_TOOLCHAIN }}-
       - run: bun install --frozen-lockfile
-      - run: bun run format:check
-      - run: bun run lint
-      - run: bun run typecheck
+      - run: bun run check --continue-on-error
       - run: bun run turbo run test -- --timeout 15000
       - run: bun run turbo run build
       - run: npm pack --ignore-scripts

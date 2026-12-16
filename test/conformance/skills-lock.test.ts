@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 /** Global scope lives in the home directory, which only a new process can move. */
-async function runInChild(args: string[], env: Record<string, string>) {
+async function runInChild(args: Array<string>, env: Record<string, string>) {
   const { XDG_STATE_HOME: _, ...inherited } = process.env;
 
   const child = Bun.spawn(["bun", path.join(import.meta.dir, "run-skills.ts"), ...args], {
@@ -178,23 +178,23 @@ alpha = { source = "agentsrc-fixtures/skills", ref = "main", path = "skills/alph
   await writeFile(path.join(project, "skills-lock.json"), upstreamText);
 
   await runInChild(["install", project], env);
-  const installed = await readFile(path.join(project, ".agents/skills/alpha/SKILL.md"), "utf-8");
-  const lockedText = await readFile(path.join(project, "skills-lock.json"), "utf-8");
+  const installed = await readFile(path.join(project, ".agents/skills/alpha/SKILL.md"), "utf8");
+  const lockedText = await readFile(path.join(project, "skills-lock.json"), "utf8");
   const locked = JSON.parse(lockedText);
   expect(locked).toEqual(upstream);
 
   await rm(path.join(project, ".agents/skills/alpha"), { recursive: true });
   await runInChild(["install", project], env);
-  expect(await readFile(path.join(project, ".agents/skills/alpha/SKILL.md"), "utf-8")).toBe(
+  expect(await readFile(path.join(project, ".agents/skills/alpha/SKILL.md"), "utf8")).toBe(
     installed
   );
-  expect(await readFile(path.join(project, "skills-lock.json"), "utf-8")).toBe(lockedText);
+  expect(await readFile(path.join(project, "skills-lock.json"), "utf8")).toBe(lockedText);
 
   // The upstream lock remains valid without an agentsrc-specific revision field.
   await writeFile(path.join(project, "skills-lock.json"), upstreamText);
   await runInChild(["install", project, "--frozen"], env);
-  expect(await readFile(path.join(project, "skills-lock.json"), "utf-8")).toBe(upstreamText);
-  expect(await readFile(path.join(project, ".agents/skills/alpha/SKILL.md"), "utf-8")).toBe(
+  expect(await readFile(path.join(project, "skills-lock.json"), "utf8")).toBe(upstreamText);
+  expect(await readFile(path.join(project, ".agents/skills/alpha/SKILL.md"), "utf8")).toBe(
     installed
   );
 });

@@ -4,10 +4,10 @@ import { stripVTControlCharacters } from "node:util";
 export type Answer = readonly [prompt: string, keys: string];
 
 export interface TerminalRun {
-  command: string[];
+  command: Array<string>;
   cwd: string;
   env: Record<string, string | undefined>;
-  answers: readonly Answer[];
+  answers: ReadonlyArray<Answer>;
   columns?: number;
 }
 

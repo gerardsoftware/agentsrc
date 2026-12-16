@@ -22,13 +22,13 @@ export interface ListItem {
   location: string;
   /** Set only when something is wrong, such as "Missing". */
   status?: { text: string; tone: "yellow" | "red" | "gray" };
-  fields: [label: string, value: string][];
+  fields: Array<[label: string, value: string]>;
 }
 
 interface Ledger {
-  changes: Change[];
-  hints: string[];
-  inherited: Change[];
+  changes: Array<Change>;
+  hints: Array<string>;
+  inherited: Array<Change>;
   dryRun?: boolean;
   json?: boolean;
   /** A `list --json` run: stderr shows nothing but an error, and nothing asks a question. */
@@ -39,7 +39,7 @@ interface Ledger {
   /** The frame's opening line is drawn. */
   isOpen?: boolean;
   finished?: boolean;
-  warnings: string[];
+  warnings: Array<string>;
   inventory: Map<"skill" | "mcp", Set<string>>;
   noChanges?: string;
 }
@@ -56,7 +56,7 @@ export const Ui = {
     );
   },
 
-  describeInventory(kind: "skill" | "mcp", names: string[]) {
+  describeInventory(kind: "skill" | "mcp", names: Array<string>) {
     const ledger = getLedger();
 
     if (!ledger) {
@@ -110,7 +110,7 @@ export const Ui = {
   },
 
   /** A titled box in the frame, such as one agent's usage. Without a frame, prints to stdout. */
-  box(title: string, lines: string[], isResult = false) {
+  box(title: string, lines: Array<string>, isResult = false) {
     const frame = getFrame();
 
     if (!frame) {
@@ -173,7 +173,7 @@ export const Ui = {
   },
 
   /** Records accepted changes of an inherited manifest, so the rows that apply them show them. */
-  inheritedChanges(changes: Change[]) {
+  inheritedChanges(changes: Array<Change>) {
     const ledger = getLedger();
 
     if (ledger) {
@@ -186,7 +186,7 @@ export const Ui = {
   },
 
   /** Shows the changes of an inherited manifest that wait for approval. */
-  showInherited(changes: Change[]) {
+  showInherited(changes: Array<Change>) {
     if (changes.length === 0) {
       return;
     }
@@ -317,11 +317,11 @@ export const Ui = {
   },
 
   /** Prints a titled list to stdout: each item's name and location, then its labelled fields. */
-  list(title: string, items: ListItem[]) {
+  list(title: string, items: Array<ListItem>) {
     const out = process.stdout;
     const columns = out.isTTY ? out.columns : Number.POSITIVE_INFINITY;
 
-    const color = (format: InspectColor | InspectColor[], value: string) =>
+    const color = (format: InspectColor | Array<InspectColor>, value: string) =>
       Ui.style(format, value, true, out);
 
     const nameWidth = Math.max(...items.map((item) => stringWidth(item.name)));
@@ -360,7 +360,7 @@ export const Ui = {
 
   async pick(
     message: string,
-    options: { value: string; label: string; hint?: string }[],
+    options: Array<{ value: string; label: string; hint?: string }>,
     signal?: AbortSignal
   ) {
     const value = await inFrame(
@@ -387,7 +387,7 @@ export const Ui = {
   },
 
   style(
-    format: InspectColor | InspectColor[],
+    format: InspectColor | Array<InspectColor>,
     value: string,
     enabled = true,
     stream: NodeJS.WriteStream = process.stdout
@@ -457,7 +457,7 @@ export const Ui = {
   },
 
   /** Asks the user to pick from a list. Call it only when `isInteractive` is true. */
-  async select(message: string, choices: string[], required = true) {
+  async select(message: string, choices: Array<string>, required = true) {
     const result = await inFrame(
       async () =>
         await multiselect({
@@ -515,11 +515,11 @@ function getFrame() {
   return ledger?.isFramed && !ledger.finished ? ledger : undefined;
 }
 
-function paint(format: InspectColor | InspectColor[], value: string) {
+function paint(format: InspectColor | Array<InspectColor>, value: string) {
   return Ui.style(format, value, true, process.stderr);
 }
 
-function write(lines: string[]) {
+function write(lines: Array<string>) {
   process.stderr.write(`${lines.join("\n")}\n`);
 }
 
@@ -563,7 +563,7 @@ function drawStep(symbol: string, message: string) {
 }
 
 /** Ends the frame with `└  message`. Lines after it, such as next steps, are indented under it. */
-function closeFrame(message: string, after: string[] = []) {
+function closeFrame(message: string, after: Array<string> = []) {
   const [first = "", ...rest] = message.split("\n");
   const lines = [...rest, ...after].flatMap((line) => line.split("\n"));
 
@@ -588,7 +588,7 @@ function drawBox(box: ChangeBox) {
 }
 
 /** Draws a titled box. A box wider than the terminal loses its right border instead of breaking. */
-function drawPanel(title: string, lines: string[]) {
+function drawPanel(title: string, lines: Array<string>) {
   const bar = paint("gray", "│");
   const width = Math.max(measure(title) + 1, ...lines.map((line) => measure(line)));
   const total = width + 6;
@@ -614,8 +614,8 @@ function drawPanel(title: string, lines: string[]) {
 }
 
 /** Joins `Label: value` units with two spaces, starting a new line before one that would not fit. */
-function wrapUnits(units: string[], columns: number, indent: string) {
-  const lines: string[] = [];
+function wrapUnits(units: Array<string>, columns: number, indent: string) {
+  const lines: Array<string> = [];
   let line = "";
 
   for (const unit of units) {

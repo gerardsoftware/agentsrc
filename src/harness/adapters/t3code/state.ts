@@ -62,7 +62,7 @@ function canonicalizePath(target: string): string {
   }
 }
 
-export async function listOwnedServers(instanceKey: string): Promise<string[]> {
+export async function listOwnedServers(instanceKey: string): Promise<Array<string>> {
   const store = await readOwnershipStore(instanceKey);
 
   return store.servers;
@@ -125,6 +125,6 @@ async function writeOwnershipStore(instanceKey: string, store: OwnershipStore): 
   );
 }
 
-function uniqueSorted(items: string[]) {
+function uniqueSorted(items: Array<string>) {
   return [...new Set(items)].toSorted((left, right) => left.localeCompare(right));
 }

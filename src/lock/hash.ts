@@ -29,20 +29,20 @@ export function isExcludedName(name: string, isDirectory: boolean) {
  * The files that an install copies from `dir`: excluded names are left out, a link counts as what
  * it points to, and a link that is broken, loops, or leaves the folder is left out.
  */
-export async function collectSkillFiles(dir: string): Promise<SkillFile[]> {
+export async function collectSkillFiles(dir: string): Promise<Array<SkillFile>> {
   const root = await realpath(dir);
-  const files: SkillFile[] = [];
+  const files: Array<SkillFile> = [];
   await collectFiles({ ancestors: new Set(), dir, files, prefix: "", root });
 
   return files;
 }
 
 /** `computedHash` of the local lock (version 2), for the files that `files` lists. */
-export function hashSkillFiles(files: SkillFile[]) {
+export function hashSkillFiles(files: Array<SkillFile>) {
   const entries = files
     .map((file) => ({
       content: normalizeLineEndings(file.content),
-      path: Buffer.from(file.path.replaceAll("\\", "/"), "utf-8"),
+      path: Buffer.from(file.path.replaceAll("\\", "/"), "utf8"),
     }))
     .toSorted((left, right) => Buffer.compare(left.path, right.path));
 
@@ -69,7 +69,7 @@ export async function computeSkillFolderHash(dir: string) {
  * global lock records it as `skillFolderHash` for a GitHub source, because skills.sh takes that
  * value from the GitHub Trees API.
  */
-export function hashGitTree(files: SkillFile[]) {
+export function hashGitTree(files: Array<SkillFile>) {
   const root: TreeNode = new Map();
 
   for (const file of files) {
@@ -93,7 +93,7 @@ export function hashGitTree(files: SkillFile[]) {
  * and then its content with no framing.
  */
 export async function computeLegacySkillFolderHash(dir: string) {
-  const files: { path: string; content: Buffer }[] = [];
+  const files: Array<{ path: string; content: Buffer }> = [];
   await collectLegacyFiles(dir, dir, files);
   const sorted = files.toSorted((left, right) => left.path.localeCompare(right.path));
   const hash = createHash("sha256");
@@ -111,7 +111,7 @@ interface CollectState {
   prefix: string;
   root: string;
   ancestors: ReadonlySet<string>;
-  files: SkillFile[];
+  files: Array<SkillFile>;
 }
 
 async function collectFiles(state: CollectState): Promise<void> {
@@ -211,7 +211,7 @@ type TreeNode = Map<string, TreeNode | { content: Buffer; isExecutable: boolean 
 function getChildTree(parent: TreeNode, name: string): TreeNode {
   const existing = parent.get(name);
 
-  if (existing instanceof Map) {
+  if (existing && !("content" in existing)) {
     return existing;
   }
 
@@ -224,7 +224,7 @@ function getChildTree(parent: TreeNode, name: string): TreeNode {
 /** Returns the binary object id of the tree. */
 function writeTree(tree: TreeNode): Buffer {
   const entries = [...tree.entries()].map(([name, node]) => {
-    if (node instanceof Map) {
+    if (!("content" in node)) {
       return { id: writeTree(node), mode: "40000", name, sortKey: `${name}/` };
     }
 
@@ -256,7 +256,7 @@ function hashGitObject(type: "blob" | "tree", body: Buffer) {
 async function collectLegacyFiles(
   root: string,
   dir: string,
-  files: { path: string; content: Buffer }[]
+  files: Array<{ path: string; content: Buffer }>
 ): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
 

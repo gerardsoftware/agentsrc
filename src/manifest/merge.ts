@@ -16,16 +16,16 @@ export interface Declared<Entry> {
 /** The result of applying every layer. Disabled entries are gone. */
 export interface ResolvedManifest {
   /** Unset when no layer sets `agents`. */
-  agents: HarnessId[] | undefined;
+  agents: Array<HarnessId> | undefined;
   skills: Record<string, Declared<SkillEntry>>;
   mcp: Record<string, Declared<McpEntry>>;
 }
 
 /** Applies layers in order. A later layer replaces a whole entry of the same name. */
-export function mergeLayers(layers: Layer[]): ResolvedManifest {
+export function mergeLayers(layers: Array<Layer>): ResolvedManifest {
   const skills = new Map<string, Declared<SkillEntry>>();
   const mcp = new Map<string, Declared<McpEntry>>();
-  let agents: HarnessId[] | undefined;
+  let agents: Array<HarnessId> | undefined;
 
   for (const layer of layers) {
     agents = layer.manifest.agents ?? agents;

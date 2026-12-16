@@ -1,7 +1,7 @@
 import { UsageError } from "#errors.ts";
 
 /** A manifest string, split into literal text and `${VAR}` references. */
-export type EnvValue = EnvPart[];
+export type EnvValue = Array<EnvPart>;
 
 export type EnvPart = { kind: "text"; text: string } | { kind: "env"; name: string };
 

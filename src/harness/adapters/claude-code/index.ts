@@ -218,7 +218,7 @@ function userFile() {
   return path.join(getConfigEnv() ?? homedir(), ".claude.json");
 }
 
-async function listServers(scope: Scope): Promise<HarnessServer[]> {
+async function listServers(scope: Scope): Promise<Array<HarnessServer>> {
   const isStoredByCli = getCliScope(scope) !== undefined;
   const file = isStoredByCli ? userFile() : projectFile(scope);
   const text = await readText(file);
@@ -305,7 +305,7 @@ function getClaudeEnv() {
   return config === undefined ? inherited : { ...inherited, CLAUDE_CONFIG_DIR: config };
 }
 
-async function claude(args: string[], cwd: string) {
+async function claude(args: Array<string>, cwd: string) {
   try {
     await run("claude", args, { cwd, env: getClaudeEnv() });
   } catch (error) {
@@ -346,7 +346,7 @@ function createClaudeAuth(): McpAuth {
   };
 }
 
-function parseClaudeMcpList(output: string, names: string[]) {
+function parseClaudeMcpList(output: string, names: Array<string>) {
   const wanted = new Set(names);
   const statuses: Record<string, McpAuthStatus> = {};
 
@@ -455,7 +455,7 @@ function formatValue(value: EnvValue, name: string, field: string) {
 }
 
 /** Leaves an empty list or table out of the rendered entry. */
-function withEntries(key: string, value: string[] | Record<string, string>) {
+function withEntries(key: string, value: Array<string> | Record<string, string>) {
   return Object.keys(value).length === 0 ? {} : { [key]: value };
 }
 

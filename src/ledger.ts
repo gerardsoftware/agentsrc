@@ -11,14 +11,14 @@ export interface Change {
   name: string;
   /** The source, such as `owner/repo` or a URL. `--json` keeps it; the terminal shows it in `--verbose`. */
   detail?: string;
-  harnesses?: string[];
-  targets?: string[];
+  harnesses?: Array<string>;
+  targets?: Array<string>;
   /** A value that changed, such as a package version. */
   field?: string;
   from?: string;
   to?: string;
   /** Other labelled values, such as the fields an inherited manifest changed. */
-  fields?: [label: string, value: string][];
+  fields?: Array<[label: string, value: string]>;
   planned?: boolean;
 }
 
@@ -27,15 +27,15 @@ export interface ChangeBox {
   title: string;
   /** True once the changes are applied. False for a dry run or a change that waits for approval. */
   isResult: boolean;
-  rows: { headline: string; tag?: string; fields: [label: string, value: string][] }[];
+  rows: Array<{ headline: string; tag?: string; fields: Array<[label: string, value: string]> }>;
 }
 
 type Kind = Change["kind"];
 
 type Action = Change["action"];
 
-const KindOrder: Kind[] = ["manifest", "lock", "skill", "mcp"];
-const ActionOrder: Action[] = ["add", "update", "reinstall", "restore", "change", "remove"];
+const KindOrder: Array<Kind> = ["manifest", "lock", "skill", "mcp"];
+const ActionOrder: Array<Action> = ["add", "update", "reinstall", "restore", "change", "remove"];
 
 const Nouns = {
   manifest: ["manifest", "manifests"],
@@ -90,9 +90,12 @@ export function countOf(kind: Kind, count: number) {
 }
 
 /** Groups changes into one box per kind and action, such as "Installed 2 Skills". */
-export function groupChanges(changes: Change[], options: { dryRun: boolean; verbose: boolean }) {
+export function groupChanges(
+  changes: Array<Change>,
+  options: { dryRun: boolean; verbose: boolean }
+) {
   return KindOrder.flatMap((kind) =>
-    ActionOrder.flatMap((action): ChangeBox[] => {
+    ActionOrder.flatMap((action): Array<ChangeBox> => {
       const group = changes.filter((change) => change.kind === kind && change.action === action);
 
       if (group.length === 0) {
@@ -119,7 +122,7 @@ export function groupChanges(changes: Change[], options: { dryRun: boolean; verb
 }
 
 /** The box of changes that an inherited manifest made, shown before they are accepted. */
-export function describeInherited(changes: Change[]): ChangeBox {
+export function describeInherited(changes: Array<Change>): ChangeBox {
   const tags = { add: "Added", remove: "Removed" } as const;
 
   return {
@@ -166,7 +169,7 @@ function getHeadline(change: Change) {
 }
 
 function describeFields(change: Change, verbose: boolean) {
-  const fields: [string, string][] = [];
+  const fields: Array<[string, string]> = [];
 
   if (change.harnesses?.length) {
     fields.push(["Agents", describeHarnesses(change.harnesses)]);

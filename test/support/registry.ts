@@ -1,5 +1,7 @@
 /** A stand-in for the npm registry. `versions` can change while it runs. */
-export function serveRegistry(packages: Record<string, { latest: string; versions: string[] }>) {
+export function serveRegistry(
+  packages: Record<string, { latest: string; versions: Array<string> }>
+) {
   const server = Bun.serve({
     fetch: (request) => {
       const name = decodeURIComponent(new URL(request.url).pathname.slice(1));

@@ -34,8 +34,11 @@ export async function addManifestEntry(
 export async function prepareManifestEntries(
   file: string,
   table: EntryTable,
-  entries: { name: string; entry: SkillEntry | McpEntry }[],
-  options: { force: boolean; selectReplacements?: (conflicts: string[]) => Promise<string[]> }
+  entries: Array<{ name: string; entry: SkillEntry | McpEntry }>,
+  options: {
+    force: boolean;
+    selectReplacements?: (conflicts: Array<string>) => Promise<Array<string>>;
+  }
 ) {
   const original = await readText(file);
   let text = original ?? "";
@@ -57,7 +60,7 @@ export async function prepareManifestEntries(
       : [];
 
   const [first] = conflicts;
-  let approved: string[] = [];
+  let approved: Array<string> = [];
 
   if (first !== undefined) {
     if (options.selectReplacements === undefined) {
@@ -93,7 +96,7 @@ export type ManifestChange = Awaited<ReturnType<typeof prepareManifestEntries>>;
 export async function prepareManifestRemoval(
   workspace: Pick<Workspace, "manifestFile" | "remoteHashes">,
   table: EntryTable,
-  names: string[]
+  names: Array<string>
 ): Promise<ManifestChange> {
   const { manifestFile: file, remoteHashes } = workspace;
   const original = await readText(file);

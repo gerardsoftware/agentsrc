@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 
-// oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- These parsers validate untrusted provider responses, including string or epoch timestamps.
 import { z } from "zod";
 
 import { readCredentialsFile } from "#usage/auth.ts";

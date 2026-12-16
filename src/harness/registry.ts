@@ -27,7 +27,7 @@ export interface CanonicalSkill {
   /** The directory that supplies the skill's files. */
   dir: string;
   /** Former sources of installations that can still be replaced. */
-  previousDirs?: readonly string[];
+  previousDirs?: ReadonlyArray<string>;
   /** Copy into the harness directory instead of linking. */
   copy: boolean;
   /** Explicit permission to replace a foreign target. */
@@ -43,7 +43,7 @@ export interface HarnessServer {
 /** Skill operations for a harness that supports skills. */
 export interface SkillOperations {
   directory: (scope: Scope) => string;
-  list: (scope: Scope) => Promise<HarnessSkill[]>;
+  list: (scope: Scope) => Promise<Array<HarnessSkill>>;
   find: (scope: Scope, name: string) => Promise<HarnessSkill | undefined>;
   /** Makes a canonical skill available to the harness. */
   add: (scope: Scope, skill: CanonicalSkill) => Promise<void>;
@@ -51,7 +51,7 @@ export interface SkillOperations {
     scope: Scope,
     name: string,
     source?: string,
-    previousSources?: readonly string[]
+    previousSources?: ReadonlyArray<string>
   ) => Promise<void>;
 }
 
@@ -74,8 +74,8 @@ export interface Adapter {
     /** Converts a scoped harness config to a manifest entry without resolving references. */
     import: (server: HarnessServer) => McpEntry;
     /** Check write prerequisites before any action is applied. `names` are the servers written. */
-    prepare?: (scope: Scope, names: string[]) => Promise<void>;
-    list: (scope: Scope) => Promise<HarnessServer[]>;
+    prepare?: (scope: Scope, names: Array<string>) => Promise<void>;
+    list: (scope: Scope) => Promise<Array<HarnessServer>>;
     find: (scope: Scope, name: string) => Promise<HarnessServer | undefined>;
     /** Converts a server to the harness's own form, or throws. Reads and writes nothing. */
     render: (server: McpServer) => ConfigTable;
@@ -96,7 +96,7 @@ export interface Adapter {
     /** True when this opt-in adapter owns at least one server in `scope`. */
     hasManaged?: (scope: Scope) => Promise<boolean>;
     /** Names currently owned by this adapter in `scope`, including any deleted outside agentsrc. */
-    listManaged?: (scope: Scope) => Promise<string[]>;
+    listManaged?: (scope: Scope) => Promise<Array<string>>;
     /** Releases an ownership claim without modifying the harness config. */
     release?: (scope: Scope, name: string) => Promise<void>;
     /** When set, returns false for scopes this adapter does not support. */
@@ -121,9 +121,9 @@ export const Adapters = {
   t3code: T3Code,
 } satisfies Record<HarnessId, Adapter>;
 
-export const AllAdapters: Adapter[] = HarnessIds.map((id) => Adapters[id]);
+export const AllAdapters: Array<Adapter> = HarnessIds.map((id) => Adapters[id]);
 
-export const AllSkillAdapters: SkillAdapter[] = AllAdapters.filter(hasSkills);
+export const AllSkillAdapters: Array<SkillAdapter> = AllAdapters.filter(hasSkills);
 
 /**
  * The harnesses one entry installs into. `agents` on the entry wins over `agents` in the manifest,
@@ -133,10 +133,10 @@ export const AllSkillAdapters: SkillAdapter[] = AllAdapters.filter(hasSkills);
  * The result is empty when nothing is set and nothing is detected.
  */
 export function selectAdapters(choice: {
-  flag: HarnessId[] | undefined;
-  entry: HarnessId[] | undefined;
-  manifest: HarnessId[] | undefined;
-}): Adapter[] {
+  flag: Array<HarnessId> | undefined;
+  entry: Array<HarnessId> | undefined;
+  manifest: Array<HarnessId> | undefined;
+}): Array<Adapter> {
   const declared = choice.entry ?? choice.manifest;
   const base = declared ?? choice.flag ?? detectHarnesses();
   const ids = choice.flag ? base.filter((id) => choice.flag?.includes(id)) : base;
@@ -146,13 +146,13 @@ export function selectAdapters(choice: {
 
 /** Like `selectAdapters`, restricted to harnesses that support skills. */
 export function selectSkillAdapters(choice: {
-  flag: HarnessId[] | undefined;
-  entry: HarnessId[] | undefined;
-  manifest: HarnessId[] | undefined;
-}): SkillAdapter[] {
+  flag: Array<HarnessId> | undefined;
+  entry: Array<HarnessId> | undefined;
+  manifest: Array<HarnessId> | undefined;
+}): Array<SkillAdapter> {
   return selectAdapters(choice).filter(hasSkills);
 }
 
-export function detectHarnesses(): HarnessId[] {
+export function detectHarnesses(): Array<HarnessId> {
   return AllAdapters.flatMap((adapter) => (!adapter.optIn && adapter.detect() ? [adapter.id] : []));
 }

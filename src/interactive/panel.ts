@@ -63,7 +63,7 @@ export function handleInterrupt(app: PanelApp, onInterrupt: () => void): PanelAp
 }
 
 /** The entries whose name or description contains the filter, ignoring case. */
-export function filterEntries<Entry extends ListEntry>(entries: Entry[], query: string) {
+export function filterEntries<Entry extends ListEntry>(entries: Array<Entry>, query: string) {
   const needle = query.toLowerCase();
 
   return entries.filter((entry) =>
@@ -88,7 +88,9 @@ export function editQuery(key: Key, query: string) {
   }
 
   if ((key.name === "char" || key.name === "paste") && !key.ctrl && !key.alt) {
-    const typed = [...key.text].filter((char) => char >= " " && char !== "\u007F").join("");
+    const typed = Array.from(key.text)
+      .filter((char) => char >= " " && char !== "\u007F")
+      .join("");
 
     return typed === "" ? undefined : `${query}${typed}`;
   }
@@ -128,7 +130,7 @@ export function drawListScreen<Entry extends ListEntry>(
   screen: {
     title: string;
     query: string;
-    entries: Entry[];
+    entries: Array<Entry>;
     cursor: number;
     hints: string;
     notice?: string;
@@ -168,7 +170,7 @@ interface Segment {
 }
 
 /** Draws pieces of one line in their own styles, cut to the screen's width. Returns the next row. */
-export function drawLine(frame: Frame, y: number, segments: Segment[]) {
+export function drawLine(frame: Frame, y: number, segments: Array<Segment>) {
   let x = 0;
 
   for (const segment of segments) {
@@ -219,7 +221,7 @@ function drawFilter(frame: Frame, y: number, query: string, count: number) {
 function drawList<Entry extends ListEntry>(
   frame: Frame,
   y: number,
-  list: { entries: Entry[]; cursor: number; mark?: (entry: Entry) => string },
+  list: { entries: Array<Entry>; cursor: number; mark?: (entry: Entry) => string },
   height: number
 ) {
   const { columns } = frame.rect;

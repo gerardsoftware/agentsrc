@@ -48,9 +48,9 @@ export interface DeclaredSkill {
   /** The local source is already at an installation path. */
   sourcePaths: ReadonlySet<string> | undefined;
   /** The harnesses to install into in this run. */
-  targets: SkillAdapter[];
+  targets: Array<SkillAdapter>;
   /** The harnesses that the manifest selects, before `--agent` limits the run. */
-  declaredTargets: SkillAdapter[];
+  declaredTargets: Array<SkillAdapter>;
 }
 
 /** How the installed copy of a skill compares with its lock entry. */
@@ -81,43 +81,43 @@ export type SkillAction =
       kind: "remove";
       name: string;
       sourcePaths: ReadonlySet<string>;
-      holders: SkillAdapter[];
+      holders: Array<SkillAdapter>;
       /** The holders a person reads the skill in: every own copy, and a shared one when targeted. */
-      agents: SkillAdapter[];
+      agents: Array<SkillAdapter>;
       source?: string;
       sourceDir?: string;
     };
 
 export interface SkillPlan {
-  actions: SkillAction[];
+  actions: Array<SkillAction>;
   force: boolean;
   /** Per skill: harnesses to make the skill available in. */
-  links: Map<string, SkillAdapter[]>;
+  links: Map<string, Array<SkillAdapter>>;
   /** Shared directory links or copies to create from a source in a harness directory. */
   canonicalLinks: Map<string, boolean>;
   /** Shared installations that need a repair even when the source content is current. */
   canonicalRepairs: Set<string>;
   /** Earlier source directories whose generated links and copies are still owned. */
-  previousSources: ReadonlyMap<string, InstalledSource[]>;
+  previousSources: ReadonlyMap<string, Array<InstalledSource>>;
   retainPreviousSources: boolean;
   /** Per skill: the harnesses in `links` whose copy or link is missing or differs from the lock. */
-  repairs: Map<string, SkillAdapter[]>;
+  repairs: Map<string, Array<SkillAdapter>>;
   /** Per skill: harnesses that are no longer targets but still have the managed skill. */
-  unlinks: Map<string, SkillAdapter[]>;
+  unlinks: Map<string, Array<SkillAdapter>>;
   lock: SkillsLock;
   /** Why a frozen run must fail. Empty when the manifest and the locks agree. */
-  problems: string[];
+  problems: Array<string>;
   /** True when at least one skill has no harness to install into. */
   hasNoHarness: boolean;
   /** Skills whose `agents` leave out a universal harness that still sees them. */
-  universalLeaks: { name: string; harnesses: string[] }[];
+  universalLeaks: Array<{ name: string; harnesses: Array<string> }>;
 }
 
 /** The skills the resolved manifest declares, with their sources parsed and their harnesses chosen. */
 export function declareSkills(
   workspace: Workspace,
   skipped?: ReadonlySet<string>
-): DeclaredSkill[] {
+): Array<DeclaredSkill> {
   const { flags, manifest } = workspace;
 
   return Object.entries(manifest.skills)
@@ -161,7 +161,7 @@ export function declareSkills(
  */
 export async function planSkills(
   workspace: Workspace,
-  declared: DeclaredSkill[],
+  declared: Array<DeclaredSkill>,
   options: { force: boolean; refresh: Set<string>; skipped?: ReadonlySet<string> }
 ): Promise<SkillPlan> {
   assertOwnNames(workspace, "skills");
@@ -287,9 +287,9 @@ export async function planSkills(
 
 function assertSkillTargetsFree(
   workspace: Workspace,
-  declared: DeclaredSkill[],
+  declared: Array<DeclaredSkill>,
   lock: SkillsLock,
-  previousSources: ReadonlyMap<string, InstalledSource[]>,
+  previousSources: ReadonlyMap<string, Array<InstalledSource>>,
   managed: ReadonlySet<string>
 ) {
   const { scope } = workspace;
@@ -375,7 +375,7 @@ async function inspectDirectory(
   dir: string,
   lock: SkillsLock,
   skill: DeclaredSkill
-): Promise<{ state: "ok"; files: SkillFile[] } | { state: "modified" | "missing" }> {
+): Promise<{ state: "ok"; files: Array<SkillFile> } | { state: "modified" | "missing" }> {
   const { name } = skill;
   const locked = lock.skills[name];
 
@@ -422,7 +422,7 @@ export async function getSkillState(scope: Scope, lock: SkillsLock, skill: Decla
 }
 
 /** The canonical copy of a skill, then its copy or link in each harness with its own directory. */
-export function getSkillPaths(scope: Scope, name: string, adapters: SkillAdapter[]) {
+export function getSkillPaths(scope: Scope, name: string, adapters: Array<SkillAdapter>) {
   const linked = adapters.filter((adapter) => !readsCanonicalSkills(adapter, scope));
   const dirs = new Set(linked.map((adapter) => path.join(adapter.skills.directory(scope), name)));
 
@@ -433,7 +433,7 @@ export function getSkillPaths(scope: Scope, name: string, adapters: SkillAdapter
  * Fails when the local manifest of another worktree keeps the path of a shared skill out of Git.
  * Every worktree reads the same `info/exclude`, so the shared skill would never be published.
  */
-async function assertSharedPathsFree(scope: Scope, declared: DeclaredSkill[]) {
+async function assertSharedPathsFree(scope: Scope, declared: Array<DeclaredSkill>) {
   if (scope.local || scope.kind !== "project") {
     return;
   }
@@ -614,7 +614,7 @@ function chooseAction(
 }
 
 /** Problems that a frozen run reports before it looks at any installed file. */
-function getLockProblems(workspace: Workspace, lock: SkillsLock, declared: DeclaredSkill[]) {
+function getLockProblems(workspace: Workspace, lock: SkillsLock, declared: Array<DeclaredSkill>) {
   if (declared.length === 0 && workspace.lock.skills.length === 0) {
     return [];
   }
@@ -647,9 +647,9 @@ function getLockProblems(workspace: Workspace, lock: SkillsLock, declared: Decla
 async function planLinks(
   scope: Scope,
   lock: SkillsLock,
-  actions: SkillAction[],
+  actions: Array<SkillAction>,
   managed: ReadonlySet<string>,
-  previousSources: ReadonlyMap<string, InstalledSource[]>,
+  previousSources: ReadonlyMap<string, Array<InstalledSource>>,
   force: boolean
 ) {
   const canonicalLinks = new Map<string, boolean>();
@@ -742,8 +742,8 @@ async function planLinks(
  */
 async function planUnlinks(
   workspace: Workspace,
-  managed: DeclaredSkill[],
-  previousSources: ReadonlyMap<string, InstalledSource[]>
+  managed: Array<DeclaredSkill>,
+  previousSources: ReadonlyMap<string, Array<InstalledSource>>
 ) {
   const flag = workspace.flags.agents;
 
@@ -785,10 +785,10 @@ async function planUnlinks(
 async function ownedHolders(
   scope: Scope,
   name: string,
-  adapters: SkillAdapter[],
+  adapters: Array<SkillAdapter>,
   source?: string,
   sourcePaths?: ReadonlySet<string>,
-  previousSources?: readonly string[]
+  previousSources?: ReadonlyArray<string>
 ) {
   const canonical = getCanonicalDir(scope, name);
 
@@ -826,7 +826,7 @@ function getManifestTargets(workspace: Workspace) {
 }
 
 /** A universal harness reads `.agents/skills`, so a skill's `agents` cannot hide the skill from it. */
-function findUniversalLeaks(workspace: Workspace, declared: DeclaredSkill[]) {
+function findUniversalLeaks(workspace: Workspace, declared: Array<DeclaredSkill>) {
   const manifestTargets = getManifestTargets(workspace);
 
   const universal = manifestTargets.filter((adapter) =>

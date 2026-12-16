@@ -104,7 +104,7 @@ export async function restoreArtifacts(github, repository, artifacts, directory)
     await writeFile(archive, Buffer.from(data));
     const platform = artifact.name.slice("binary-".length);
 
-    const entries = execFileSync("unzip", ["-Z1", archive], { encoding: "utf-8" })
+    const entries = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" })
       .trim()
       .split("\n");
 
@@ -135,7 +135,7 @@ async function verifyChecksums(directory) {
       .update(await readFile(path.join(directory, archive)))
       .digest("hex");
 
-    const checksum = await readFile(path.join(directory, `${archive}.sha256`), "utf-8");
+    const checksum = await readFile(path.join(directory, `${archive}.sha256`), "utf8");
 
     if (checksum.trim() !== `${digest}  ${archive}`) {
       throw new Error(`Checksum mismatch for ${archive}.`);
@@ -156,7 +156,7 @@ export async function reuseCi({ github, context, core, cwd = process.cwd() }) {
   try {
     const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
       cwd,
-      encoding: "utf-8",
+      encoding: "utf8",
     }).trim();
 
     const result = await findReusableRun(github, { ...context.repo, sha: context.sha, tree });

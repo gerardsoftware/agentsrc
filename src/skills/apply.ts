@@ -34,7 +34,7 @@ class MissingSkillError extends OperationError {
 /** An install or a restore whose content has been fetched, but not yet written. */
 export interface PreparedSkill {
   action: Extract<SkillAction, { kind: "install" | "restore" }>;
-  files: SkillFile[];
+  files: Array<SkillFile>;
   /** The lock entry that the install records. */
   fields: LockedSkillFields;
 }
@@ -52,7 +52,7 @@ export function getPinnedEntry(prepared: PreparedSkill): LockedSkill | undefined
  */
 export async function prepareSkills(
   lock: SkillsLock,
-  actions: SkillAction[],
+  actions: Array<SkillAction>,
   cache: SourceCache,
   updates?: { names: ReadonlySet<string>; skipMissing: boolean }
 ) {
@@ -114,7 +114,7 @@ export async function prepareSkills(
 export async function applySkills(
   scope: Scope,
   plan: SkillPlan,
-  prepared: PreparedSkill[],
+  prepared: Array<PreparedSkill>,
   options: { now: Date; isUnchanged: (prepared: PreparedSkill) => boolean }
 ) {
   const previousDirs = (name: string) => plan.previousSources.get(name)?.map(({ dir }) => dir);
@@ -247,7 +247,7 @@ async function removeSkill(
   scope: Scope,
   lock: SkillsLock,
   action: Extract<SkillAction, { kind: "remove" }>,
-  previousSources: readonly string[] | undefined
+  previousSources: ReadonlyArray<string> | undefined
 ) {
   const { name, holders, sourcePaths, sourceDir } = action;
   await Promise.all(
@@ -267,9 +267,9 @@ async function removeSkill(
 async function linkSkill(
   scope: Scope,
   skill: DeclaredSkill,
-  adapters: SkillAdapter[],
+  adapters: Array<SkillAdapter>,
   force: boolean,
-  previousDirs: readonly string[] | undefined
+  previousDirs: ReadonlyArray<string> | undefined
 ) {
   const installation = {
     copy: skill.entry.copy === true,
@@ -286,7 +286,7 @@ async function linkSkill(
  * Replaces the canonical copy with `files`. The files were read into memory first, so a local
  * source that is itself the canonical directory is safe.
  */
-async function writeCanonical(scope: Scope, name: string, files: SkillFile[]) {
+async function writeCanonical(scope: Scope, name: string, files: Array<SkillFile>) {
   const base = path.resolve(skillsDir(scope));
   const target = path.resolve(getCanonicalDir(scope, name));
 
@@ -420,7 +420,7 @@ async function findSkill(
     lockedDir === undefined || lockedDir === "."
       ? []
       : await discoverSkills(fetched.root, { requested, subpath: lockedDir }).catch(
-          (): DiscoveredSkill[] => []
+          (): Array<DiscoveredSkill> => []
         );
 
   const [pinned] = filterSkills(atLockedPath, requested);

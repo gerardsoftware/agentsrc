@@ -15,18 +15,19 @@ import { manifestPath, resolveScope } from "#scope.ts";
 import type { Scope } from "#scope.ts";
 import { Ui } from "#ui.ts";
 import { isSameValue, isTable } from "#util/config-value.ts";
+import type { ConfigValue } from "#util/config-value.ts";
 import { readText } from "#util/read-text.ts";
 import { setTomlValue } from "#util/toml-edit.ts";
 import { readLocalPeer } from "#workspace.ts";
 
 export interface InitOptions {
   global: boolean;
-  agents: HarnessId[] | undefined;
+  agents: Array<HarnessId> | undefined;
   yes: boolean;
   dryRun: boolean;
   list: boolean;
-  skills: string[] | undefined;
-  mcp: string[] | undefined;
+  skills: Array<string> | undefined;
+  mcp: Array<string> | undefined;
 }
 
 export async function initialize(options: InitOptions, cwd = process.cwd()) {
@@ -108,7 +109,7 @@ export async function initialize(options: InitOptions, cwd = process.cwd()) {
 function validateMcpTargets(
   scope: Scope,
   servers: Map<string, McpEntry>,
-  agents: HarnessId[] | undefined
+  agents: Array<HarnessId> | undefined
 ) {
   if (agents === undefined || servers.size === 0) {
     return;
@@ -131,7 +132,7 @@ function validateMcpTargets(
   }
 }
 
-async function chooseHarnesses(detected: HarnessId[], interactive: boolean) {
+async function chooseHarnesses(detected: Array<HarnessId>, interactive: boolean) {
   if (!interactive) {
     return detected;
   }
@@ -162,8 +163,8 @@ function requireImportChoice(
 
 async function choose<Entry>(
   label: string,
-  candidates: ImportCandidate<Entry>[],
-  requested: string[] | undefined,
+  candidates: Array<ImportCandidate<Entry>>,
+  requested: Array<string> | undefined,
   interactive: boolean
 ) {
   const names =
@@ -194,7 +195,7 @@ async function choose<Entry>(
   );
 }
 
-function combine<Entry extends SkillEntry | McpEntry>(candidates: ImportCandidate<Entry>[]) {
+function combine<Entry extends SkillEntry | McpEntry>(candidates: Array<ImportCandidate<Entry>>) {
   const entries = new Map<string, Entry>();
 
   for (const candidate of candidates) {
@@ -203,10 +204,10 @@ function combine<Entry extends SkillEntry | McpEntry>(candidates: ImportCandidat
     if (previous === undefined) {
       entries.set(candidate.name, candidate.entry);
     } else {
-      const { agents: oldAgents, ...oldEntry } = previous;
-      const { agents: newAgents, ...newEntry } = candidate.entry;
+      const oldEntry = cleanEntry({ ...previous, agents: undefined });
+      const newEntry = cleanEntry({ ...candidate.entry, agents: undefined });
 
-      if (!isSameValue(cleanEntry(oldEntry), cleanEntry(newEntry))) {
+      if (!isSameValue(oldEntry, newEntry)) {
         throw new UsageError(
           `Conflicting imports for ${candidate.name}. Select one origin:name with --skill or --mcp.`
         );
@@ -214,7 +215,7 @@ function combine<Entry extends SkillEntry | McpEntry>(candidates: ImportCandidat
 
       entries.set(candidate.name, {
         ...previous,
-        agents: [...new Set([...(oldAgents ?? []), ...(newAgents ?? [])])],
+        agents: [...new Set([...(previous.agents ?? []), ...(candidate.entry.agents ?? [])])],
       });
     }
   }
@@ -222,16 +223,15 @@ function combine<Entry extends SkillEntry | McpEntry>(candidates: ImportCandidat
   return entries;
 }
 
-function cleanEntry(
-  entry: SkillEntry | McpEntry | Omit<SkillEntry, "agents"> | Omit<McpEntry, "agents">
-) {
+function cleanEntry(entry: Record<string, ConfigValue | undefined>) {
   return Object.fromEntries(
-    Object.entries(entry).filter(
-      ([, value]) =>
-        value !== undefined &&
-        (!Array.isArray(value) || value.length > 0) &&
-        (!isTable(value) || Object.keys(value).length > 0)
-    )
+    Object.entries(entry).flatMap(([key, value]) => {
+      if (value === undefined || (Array.isArray(value) && value.length === 0)) {
+        return [];
+      }
+
+      return isTable(value) && Object.keys(value).length === 0 ? [] : [[key, value] as const];
+    })
   );
 }
 

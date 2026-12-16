@@ -36,13 +36,13 @@ function fingerprint(content: Buffer) {
   };
 }
 
-export function fingerprintProject(files: SkillFile[], name: string, sourceName: string) {
+export function fingerprintProject(files: Array<SkillFile>, name: string, sourceName: string) {
   const fingerprints = new Map<string, Fingerprint>();
   let alias;
 
   for (const file of files) {
     if (file.path === "SKILL.md" && name !== sourceName) {
-      const source = setFrontmatterName(file.content.toString("utf-8"), sourceName);
+      const source = setFrontmatterName(file.content.toString("utf8"), sourceName);
       const restored = Buffer.from(setFrontmatterName(source, name));
       const installed = normalizeLineEndings(file.content);
 
@@ -164,7 +164,7 @@ export async function compareProject(
 }
 
 function getInstalledMarkdown(bytes: Buffer, { alias, sourceName }: ProjectSnapshot) {
-  const raw = bytes.toString("utf-8");
+  const raw = bytes.toString("utf8");
 
   try {
     const { data } = parseFrontmatter(raw);

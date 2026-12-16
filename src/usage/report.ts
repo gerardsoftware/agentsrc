@@ -156,7 +156,7 @@ export function describeExpiry(credit: Pick<Credit, "expiresAt" | "expiry">, now
 }
 
 function painter(color: boolean) {
-  return (format: InspectColor | InspectColor[], value: string) =>
+  return (format: InspectColor | Array<InspectColor>, value: string) =>
     Ui.style(format, value, color, process.stderr);
 }
 

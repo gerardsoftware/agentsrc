@@ -16,7 +16,7 @@ export interface ChecklistOptions {
   /** The screen's title, such as "Update Skills". */
   title: string;
   verb: "update" | "remove";
-  entries: ListEntry[];
+  entries: Array<ListEntry>;
   /** Asks before acting. `--yes` and `--dry-run` turn it off. */
   confirm: boolean;
 }
@@ -26,7 +26,7 @@ export interface ChecklistOptions {
  * list order, or none when the user cancels.
  */
 export async function chooseEntries(options: ChecklistOptions) {
-  return await runPanel<string[]>((done) => createChecklist(options, done), []);
+  return await runPanel<Array<string>>((done) => createChecklist(options, done), []);
 }
 
 /**
@@ -35,7 +35,7 @@ export async function chooseEntries(options: ChecklistOptions) {
  */
 export function createChecklist(
   options: ChecklistOptions,
-  onDone: (names: string[]) => void
+  onDone: (names: Array<string>) => void
 ): PanelApp {
   const state = {
     query: "",
@@ -45,12 +45,12 @@ export function createChecklist(
   };
 
   // The names waiting for "y" or "n", while a removal is being confirmed.
-  let confirming: string[] | undefined;
+  let confirming: Array<string> | undefined;
 
   const getVisible = () => filterEntries(options.entries, state.query);
   const verb = `${options.verb.charAt(0).toUpperCase()}${options.verb.slice(1)}`;
 
-  const finish = (names: string[]) => {
+  const finish = (names: Array<string>) => {
     if (!state.isDone) {
       state.isDone = true;
       onDone(names);

@@ -17,7 +17,7 @@ import { addServer, installServers } from "#mcp/index.ts";
 import { parseAddRequest } from "#mcp/spec.ts";
 import { withLocalState } from "#workspace.ts";
 
-export function createInstallCommand(tail: string[] | undefined) {
+export function createInstallCommand(tail: Array<string> | undefined) {
   return defineCommand(
     "install",
     {

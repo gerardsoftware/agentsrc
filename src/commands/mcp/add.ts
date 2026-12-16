@@ -37,14 +37,18 @@ export const AddServerFlagDefs = {
 } as const satisfies FlagsDef;
 
 interface AddServerFlags {
-  env: string[] | undefined;
-  header: string[] | undefined;
+  env: Array<string> | undefined;
+  header: Array<string> | undefined;
   name: string | undefined;
   transport: "http" | "sse" | undefined;
 }
 
 /** Builds the request of `mcp add <spec>` and of `mcp install <spec>`. */
-export function toAddRequest(spec: string, command: string[], flags: AddServerFlags): AddRequest {
+export function toAddRequest(
+  spec: string,
+  command: Array<string>,
+  flags: AddServerFlags
+): AddRequest {
   return {
     command,
     env: parsePairs(flags.env ?? [], "--env"),
@@ -55,7 +59,7 @@ export function toAddRequest(spec: string, command: string[], flags: AddServerFl
   };
 }
 
-export function createAddCommand(tail: string[] | undefined) {
+export function createAddCommand(tail: Array<string> | undefined) {
   return defineCommand(
     "add",
     {
@@ -119,7 +123,11 @@ export function createAddCommand(tail: string[] | undefined) {
   );
 }
 
-export function resolveAddInput(spec: string, rawArgs: string[], tail: string[] | undefined) {
+export function resolveAddInput(
+  spec: string,
+  rawArgs: Array<string>,
+  tail: Array<string> | undefined
+) {
   if (tail === undefined || (rawArgs.length === 0 && hasServerSourcePrefix(spec))) {
     return { spec, command: undefined };
   }

@@ -57,7 +57,7 @@ export async function writeFiles(root: string, files: Record<string, string>) {
 }
 
 export async function readFileText(root: string, name: string) {
-  return await readFile(path.join(root, name), "utf-8");
+  return await readFile(path.join(root, name), "utf8");
 }
 
 /** Records file bytes and link targets without following links outside the sandbox. */
@@ -65,7 +65,7 @@ export async function snapshotFiles(root: string): Promise<Record<string, string
   const entries = await readdir(root, { withFileTypes: true });
 
   const files = await Promise.all(
-    entries.map(async (entry) => {
+    entries.map(async (entry): Promise<Array<[string, string]>> => {
       const file = path.join(root, entry.name);
 
       if (entry.isSymbolicLink()) {

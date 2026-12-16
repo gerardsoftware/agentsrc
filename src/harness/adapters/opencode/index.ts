@@ -112,7 +112,7 @@ function configFile(scope: Scope) {
   return existing ?? path.join(dir, "opencode.json");
 }
 
-async function listServers(scope: Scope): Promise<HarnessServer[]> {
+async function listServers(scope: Scope): Promise<Array<HarnessServer>> {
   const file = configFile(scope);
   const text = await readText(file);
 
@@ -192,7 +192,7 @@ function createOpenCodeAuth(): McpAuth {
   };
 }
 
-function parseOpenCodeMcpList(output: string, names: string[]) {
+function parseOpenCodeMcpList(output: string, names: Array<string>) {
   const wanted = new Set(names);
   const statuses: Record<string, McpAuthStatus> = {};
 

@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import path from "node:path";
 
-import { buildCli, cliInvocation, createSandbox } from "#test/support/cli.ts";
+import { buildCli, cliInvocation, createSandbox, readMcpServers } from "#test/support/cli.ts";
 import { serveRegistry } from "#test/support/registry.ts";
 import { readFileText, writeFiles } from "#test/support/temp.ts";
 import { driveTerminal } from "#test/support/terminal.ts";
@@ -174,8 +174,8 @@ test("a missing executable in a non-terminal fails before writing the manifest",
 });
 
 async function promptAdd(
-  args: string[],
-  answers: readonly (readonly [string, string])[],
+  args: Array<string>,
+  answers: ReadonlyArray<readonly [string, string]>,
   env = {}
 ) {
   const sandbox = await createSandbox();
@@ -190,7 +190,7 @@ async function promptAdd(
   return {
     code: result.code,
     output: result.output,
-    config: async () => JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers,
+    config: () => readMcpServers(sandbox.project),
     manifest: Bun.file(path.join(sandbox.project, ".agents/agents.toml")),
   };
 }

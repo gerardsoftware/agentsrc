@@ -75,13 +75,13 @@ async function addToManifest(
 }
 
 /** Moves package entries to the newest version their range allows. Never edits the manifest. */
-export async function updateServers(workspace: Workspace, names: string[]) {
+export async function updateServers(workspace: Workspace, names: Array<string>) {
   await withLocalState(workspace, async () => {
     await runUpdate(workspace, names);
   });
 }
 
-async function runUpdate(workspace: Workspace, names: string[]) {
+async function runUpdate(workspace: Workspace, names: Array<string>) {
   const unknown = names.filter((name) => !Object.hasOwn(workspace.manifest.mcp, name));
 
   if (unknown.length > 0) {
@@ -180,7 +180,7 @@ const ServerStatuses = {
 /** One list row: the source, then the agents, where it was declared, and what an agent cannot use. */
 export function describeServerRow(row: ServerRow, isLocal: boolean, shared: Workspace): ListItem {
   const origin = describeOrigin(row, isLocal, shared);
-  const fields: [string, string][] = [];
+  const fields: Array<[string, string]> = [];
 
   if (row.harnesses.length > 0) {
     fields.push(["Agents", describeHarnesses(row.harnesses)]);
@@ -235,13 +235,13 @@ async function listRows(workspace: Workspace) {
 }
 
 /** Removes servers from the manifest, then from the harness configs and the lock. */
-export async function removeServers(workspace: Workspace, names: string[]) {
+export async function removeServers(workspace: Workspace, names: Array<string>) {
   await withLocalState(workspace, async () => {
     await runRemove(workspace, names);
   });
 }
 
-async function runRemove(workspace: Workspace, names: string[]) {
+async function runRemove(workspace: Workspace, names: Array<string>) {
   const unknown = names.filter((name) => !Object.hasOwn(workspace.manifest.mcp, name));
 
   if (unknown.length > 0) {
@@ -262,7 +262,7 @@ async function install(
   workspace: Workspace,
   options: PlanOptions,
   change?: ManifestChange,
-  removed?: { workspace: Workspace; names: string[] }
+  removed?: { workspace: Workspace; names: Array<string> }
 ) {
   Ui.trackChanges(workspace.flags.dryRun);
   assertOwnNames(workspace, "mcp");
@@ -315,7 +315,7 @@ async function install(
   }
 
   await prepareAdapters(workspace, plan.actions);
-  const applied: Action[] = [];
+  const applied: Array<Action> = [];
 
   const apply = async () => {
     try {
@@ -398,7 +398,7 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
   }
 
   await prepareAdapters(workspace, actions);
-  const applied: Action[] = [];
+  const applied: Array<Action> = [];
 
   try {
     await applyActions(workspace.scope, actions, (action) => applied.push(action));
@@ -426,8 +426,8 @@ async function releaseStaleClaims(workspace: Workspace, claims: Plan["staleClaim
  * Checks the prerequisites of every harness that the actions write, before any of them runs. Each
  * adapter hears the names of the servers it adds.
  */
-async function prepareAdapters(workspace: Workspace, actions: Action[]) {
-  const names = new Map<Adapter, string[]>();
+async function prepareAdapters(workspace: Workspace, actions: Array<Action>) {
+  const names = new Map<Adapter, Array<string>>();
 
   for (const action of actions) {
     // A local removal also writes a harness config, which must be checked first as well.
@@ -443,7 +443,7 @@ async function prepareAdapters(workspace: Workspace, actions: Action[]) {
 }
 
 /** The lock after a failed apply: the previous entries, and each server that was written. */
-function keepApplied(workspace: Workspace, plan: Plan, applied: Action[]) {
+function keepApplied(workspace: Workspace, plan: Plan, applied: Array<Action>) {
   const mcp = { ...workspace.lock.mcp };
 
   const appliedLegacy = new Set(
@@ -510,8 +510,8 @@ function failIfOutOfDate(workspace: Workspace, plan: Plan) {
 function reportServerChanges(
   workspace: Workspace,
   plan: Plan,
-  actions: Action[],
-  removed: string[] = [],
+  actions: Array<Action>,
+  removed: Array<string> = [],
   planned = false
 ) {
   const changes = new Map<string, Change>();
@@ -601,7 +601,7 @@ function serverVerb(
   return action.reason === "forced" ? "reinstall" : "restore";
 }
 
-function unknownServers(workspace: Workspace, names: string[]) {
+function unknownServers(workspace: Workspace, names: Array<string>) {
   const hints = names.map((name) => describePeerName(workspace, "mcp", name)).join("");
 
   return new UsageError(

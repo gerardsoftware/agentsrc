@@ -88,7 +88,7 @@ test("a skill with copy is a real directory, and adding again replaces it", asyn
   const target = path.join(root, ".claude", "skills", "pdf");
   const stats = await lstat(target);
   expect(stats.isSymbolicLink()).toBe(false);
-  expect(await readFile(path.join(target, "SKILL.md"), "utf-8")).toBe("# v2\n");
+  expect(await readFile(path.join(target, "SKILL.md"), "utf8")).toBe("# v2\n");
 });
 
 test("removing a linked skill leaves the canonical copy in place", async () => {

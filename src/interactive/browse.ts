@@ -22,7 +22,7 @@ import type { Workspace } from "#workspace.ts";
 /** One entry of `list -i`. */
 export interface BrowseEntry extends ListEntry {
   /** Labelled details, such as the source and the agents. */
-  fields: [label: string, value: string][];
+  fields: Array<[label: string, value: string]>;
   /** What the editor action opens. Unset when there is nothing on disk to open. */
   file: string | undefined;
   /** The editor action's label, such as "edit". */
@@ -52,9 +52,9 @@ export interface BrowseView {
 
 export interface BrowseOptions {
   title: string;
-  entries: BrowseEntry[];
+  entries: Array<BrowseEntry>;
   /** Reads the entries again, with their workspaces, after the user edits a file. */
-  reload: () => Promise<BrowseEntry[]>;
+  reload: () => Promise<Array<BrowseEntry>>;
   /** Asks before a removal. `--yes` and `--dry-run` turn it off. */
   confirmRemoval: boolean;
 }

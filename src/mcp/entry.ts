@@ -11,7 +11,7 @@ export interface StdioServer {
   kind: "stdio";
   name: string;
   command: string;
-  args: EnvValue[];
+  args: Array<EnvValue>;
   env: Record<string, EnvValue>;
 }
 
@@ -69,11 +69,11 @@ export function createServer(name: string, entry: McpEntry, lockedVersion?: stri
   };
 }
 
-type EntryField = string | string[] | Record<string, string> | undefined;
+type EntryField = string | Array<string> | Record<string, string> | undefined;
 
 /** A stable hash of a manifest entry. It changes when any field changes. */
 export function hashEntry(entry: McpEntry) {
-  const fields: [string, EntryField][] = Object.entries(entry);
+  const fields: Array<[string, EntryField]> = Object.entries(entry);
 
   const canonical = fields
     .toSorted(byKey)
@@ -92,9 +92,9 @@ function parseTable(table: Record<string, string> | undefined, label: string) {
 }
 
 function isTextTable(value: EntryField): value is Record<string, string> {
-  return value instanceof Object && !Array.isArray(value);
+  return typeof value === "object" && !Array.isArray(value);
 }
 
-function byKey([left]: [string, ...unknown[]], [right]: [string, ...unknown[]]) {
+function byKey([left]: [string, ...Array<unknown>], [right]: [string, ...Array<unknown>]) {
   return left.localeCompare(right);
 }

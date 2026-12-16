@@ -23,6 +23,6 @@ export const HarnessNames = {
 } as const satisfies Record<HarnessId, string>;
 
 /** Joins harness ids as product names in a stable order, such as "Claude Code, Codex". */
-export function describeHarnesses(ids: readonly string[]) {
+export function describeHarnesses(ids: ReadonlyArray<string>) {
   return HarnessIds.flatMap((id) => (ids.includes(id) ? [HarnessNames[id]] : [])).join(", ");
 }

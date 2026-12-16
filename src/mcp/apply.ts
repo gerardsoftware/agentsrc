@@ -8,7 +8,7 @@ import { Ui } from "#ui.ts";
  */
 export async function applyActions(
   scope: Scope,
-  actions: Action[],
+  actions: Array<Action>,
   onApplied?: (action: Action) => void
 ) {
   for (const action of actions) {

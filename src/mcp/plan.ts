@@ -25,26 +25,26 @@ export interface ServerRow {
   name: string;
   source: string;
   status: Status;
-  harnesses: HarnessId[];
+  harnesses: Array<HarnessId>;
   /** The manifest that declares the server. Unset for an untracked server. */
   declaredIn: string | undefined;
   /** Rendering failures reported by list; installation still rejects them. */
-  issues?: { harness: HarnessId; message: string }[];
+  issues?: Array<{ harness: HarnessId; message: string }>;
 }
 
 export interface Plan {
-  actions: Action[];
+  actions: Array<Action>;
   /** Ownership claims for self-managed adapters whose server was already deleted outside agentsrc. */
-  staleClaims: { adapter: Adapter; name: string }[];
+  staleClaims: Array<{ adapter: Adapter; name: string }>;
   /** What `lock.mcp` must hold after the plan is applied. */
   locked: Record<string, LockedServer>;
   /** True when the lock on disk differs from `locked`. */
   isLockStale: boolean;
-  rows: ServerRow[];
+  rows: Array<ServerRow>;
   /** False when no harness is set or detected, so there is nowhere to install. */
   hasTargets: boolean;
   /** Servers that a harness already holds and agentsrc did not install. Empty with `force`. */
-  clashes: string[];
+  clashes: Array<string>;
 }
 
 export interface PlanOptions {
@@ -73,10 +73,10 @@ export async function planServers(workspace: Workspace, options: PlanOptions): P
 
   const active = await getActiveAdapters(workspace);
   const acting = getActingAdapters(workspace, active);
-  const actions: Action[] = [];
+  const actions: Array<Action> = [];
   const locked: Record<string, LockedServer> = options.update ? { ...workspace.lock.mcp } : {};
-  const rows: ServerRow[] = [];
-  const clashes: string[] = [];
+  const rows: Array<ServerRow> = [];
+  const clashes: Array<string> = [];
   let hasTargets = false;
 
   for (const [name, { declaredIn, entry }] of declared) {
@@ -175,7 +175,7 @@ export async function planServers(workspace: Workspace, options: PlanOptions): P
  * targeted by `--agent`, referenced in the manifest, or still owning servers in this scope.
  */
 async function getActiveAdapters(workspace: Workspace) {
-  const active: Adapter[] = [];
+  const active: Array<Adapter> = [];
 
   for (const adapter of AllAdapters) {
     if (!adapter.optIn) {
@@ -200,13 +200,18 @@ async function getActiveAdapters(workspace: Workspace) {
 }
 
 /** The adapters this run may change: all active ones, or the ones `--agent` names. */
-function getActingAdapters(workspace: Workspace, active: Adapter[]) {
+function getActingAdapters(workspace: Workspace, active: Array<Adapter>) {
   const limit = workspace.flags.agents;
 
   return limit ? AllAdapters.filter((adapter) => limit.includes(adapter.id)) : active;
 }
 
-async function getTargets(workspace: Workspace, name: string, entry: McpEntry, active: Adapter[]) {
+async function getTargets(
+  workspace: Workspace,
+  name: string,
+  entry: McpEntry,
+  active: Array<Adapter>
+) {
   const base = selectAdapters({
     entry: entry.agents,
     flag: workspace.flags.agents,
@@ -229,7 +234,7 @@ async function getDeclaredTargets(
   workspace: Workspace,
   name: string,
   entry: McpEntry,
-  active: Adapter[]
+  active: Array<Adapter>
 ) {
   const base = selectAdapters({
     entry: entry.agents,
@@ -248,10 +253,10 @@ async function getDeclaredTargets(
 async function withOptedInTargets(
   workspace: Workspace,
   name: string,
-  base: Adapter[],
-  active: Adapter[]
+  base: Array<Adapter>,
+  active: Array<Adapter>
 ) {
-  const extras: Adapter[] = [];
+  const extras: Array<Adapter> = [];
 
   for (const adapter of active) {
     if (
@@ -312,12 +317,12 @@ async function lockEntry(
 async function planServer(
   workspace: Workspace,
   server: McpServer,
-  targets: Adapter[],
+  targets: Array<Adapter>,
   options: PlanOptions
 ) {
-  const actions: Action[] = [];
-  const clashes: string[] = [];
-  const statuses: Status[] = [];
+  const actions: Array<Action> = [];
+  const clashes: Array<string> = [];
+  const statuses: Array<Status> = [];
   const issues: NonNullable<ServerRow["issues"]> = [];
 
   for (const adapter of targets) {
@@ -384,7 +389,7 @@ function getReason(
 type HarnessConfig = Parameters<typeof isSameValue>[0];
 
 /** One status for a server that several harnesses hold: the most urgent one. */
-function summarize(statuses: Status[]): Status {
+function summarize(statuses: Array<Status>): Status {
   if (statuses.includes("missing")) {
     return "missing";
   }
@@ -399,12 +404,12 @@ function summarize(statuses: Status[]): Status {
  */
 async function planCleanup(
   workspace: Workspace,
-  acting: Adapter[],
-  active: Adapter[],
+  acting: Array<Adapter>,
+  active: Array<Adapter>,
   update?: ReadonlySet<string>
-): Promise<{ actions: Action[]; staleClaims: { adapter: Adapter; name: string }[] }> {
-  const actions: Action[] = [];
-  const staleClaims: { adapter: Adapter; name: string }[] = [];
+): Promise<{ actions: Array<Action>; staleClaims: Array<{ adapter: Adapter; name: string }> }> {
+  const actions: Array<Action> = [];
+  const staleClaims: Array<{ adapter: Adapter; name: string }> = [];
 
   for (const adapter of acting) {
     // oxlint-disable-next-line no-await-in-loop
@@ -455,7 +460,7 @@ async function isTargeted(
   name: string,
   entry: McpEntry | undefined,
   adapter: Adapter,
-  active: Adapter[]
+  active: Array<Adapter>
 ) {
   if (entry === undefined) {
     return false;
@@ -473,8 +478,11 @@ async function isTargeted(
 }
 
 /** Servers in harness files that agentsrc neither manages nor declares. */
-async function findUntracked(workspace: Workspace, acting: Adapter[]): Promise<ServerRow[]> {
-  const harnesses = new Map<string, HarnessId[]>();
+async function findUntracked(
+  workspace: Workspace,
+  acting: Array<Adapter>
+): Promise<Array<ServerRow>> {
+  const harnesses = new Map<string, Array<HarnessId>>();
 
   for (const adapter of acting) {
     // oxlint-disable-next-line no-await-in-loop
@@ -549,7 +557,7 @@ function isSameLock(current: Record<string, LockedServer>, next: Record<string, 
  * The servers that a harness holds. In a dry run, the changes that earlier steps of the command
  * planned are applied first, so a later plan sees what a real run would leave.
  */
-async function listHarness(workspace: Workspace, adapter: Adapter): Promise<HarnessServer[]> {
+async function listHarness(workspace: Workspace, adapter: Adapter): Promise<Array<HarnessServer>> {
   const servers = await adapter.mcp.list(workspace.scope);
   const changes = workspace.simulated?.servers.get(getSimulationKey(workspace, adapter));
 
@@ -584,7 +592,7 @@ function getSimulationKey(workspace: Workspace, adapter: Adapter) {
  * Records a dry run's plan as if it had been applied: the harness changes, in order, and the lock.
  * A later step of the same command then plans from that state.
  */
-export function simulatePlan(workspace: Workspace, actions: Action[], locked: Plan["locked"]) {
+export function simulatePlan(workspace: Workspace, actions: Array<Action>, locked: Plan["locked"]) {
   const { simulated } = workspace;
 
   if (simulated === undefined) {

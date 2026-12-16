@@ -38,7 +38,7 @@ export interface CommonFlags {
   /** `--local`: use the selected scope's private manifest. */
   local?: boolean;
   /** `--agent`: limits the run to these harnesses. */
-  agents: HarnessId[] | undefined;
+  agents: Array<HarnessId> | undefined;
   yes: boolean;
   dryRun: boolean;
   /** Fail, and write nothing, when the manifest and the locks disagree. */
@@ -102,7 +102,7 @@ export interface Peer {
   /** MCP server names that the peer declares or owns. */
   mcp: Set<string>;
   /** The peer's `agents`. A local manifest without `agents` uses the shared value. */
-  agents: HarnessId[] | undefined;
+  agents: Array<HarnessId> | undefined;
   /** The remote pins already read from the shared manifest. */
   remoteHashes?: Record<string, string>;
 }
@@ -373,7 +373,7 @@ export function describePeerName(workspace: Workspace, table: "skills" | "mcp", 
 
 async function readLocalManifest(
   file: string,
-  inheritedAgents: HarnessId[] | undefined
+  inheritedAgents: Array<HarnessId> | undefined
 ): Promise<ResolvedManifest> {
   const text = await readText(file);
 
@@ -430,7 +430,9 @@ export async function saveLock(workspace: Workspace, lock: AgentsLock) {
     return;
   }
 
-  const pins = Object.entries(workspace.remoteHashes).map(([url, sha256]) => [url, { sha256 }]);
+  const pins = Object.entries(workspace.remoteHashes).map(
+    ([url, sha256]) => [url, { sha256 }] as const
+  );
   const saved = { ...lock, extends: Object.fromEntries(pins) };
   await writeAgentsLock(workspace.scope, saved);
   workspace.lock = saved;
@@ -449,8 +451,8 @@ async function resolveLockedManifest(manifestFile: string, lockedHashes: Record<
 }
 
 async function approveRemoteChange(
-  urls: string[],
-  changes: Change[] | undefined,
+  urls: Array<string>,
+  changes: Array<Change> | undefined,
   flags: CommonFlags
 ) {
   Ui.warn("Inherited manifests changed since they were locked.");
@@ -505,12 +507,12 @@ function describeTable<Entry extends object>(
 ) {
   const names = [...new Set([...Object.keys(locked), ...Object.keys(current)])].toSorted();
 
-  return names.flatMap((name): Change[] => {
+  return names.flatMap((name): Array<Change> => {
     const before = new Map<string, ConfigValue>(Object.entries(locked[name]?.entry ?? {}));
     const after = new Map<string, ConfigValue>(Object.entries(current[name]?.entry ?? {}));
     const keys = [...new Set([...before.keys(), ...after.keys()])].toSorted();
 
-    const fields = keys.flatMap((key): [string, string][] => {
+    const fields = keys.flatMap((key): Array<[string, string]> => {
       const oldValue = before.get(key);
       const newValue = after.get(key);
 

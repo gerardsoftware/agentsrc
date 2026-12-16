@@ -12,7 +12,7 @@ export interface Credit {
   expiresAt: string | null;
   expiry: "dated" | "never" | "unknown";
   canClaim: boolean;
-  restores?: string[];
+  restores?: Array<string>;
 }
 
 export interface Snapshot {
@@ -21,8 +21,13 @@ export interface Snapshot {
   account: { name: string | null; id: string | null };
   plan: string | null;
   limited: boolean;
-  windows: Window[];
-  resets: { supported?: boolean; available: number | null; credits: Credit[]; note: string | null };
+  windows: Array<Window>;
+  resets: {
+    supported?: boolean;
+    available: number | null;
+    credits: Array<Credit>;
+    note: string | null;
+  };
 }
 
 export interface ResetClaim {
@@ -39,6 +44,6 @@ export interface UsageSource {
   supportsResets?: boolean;
   provider: string;
   /** Other names that select this source in `arc usage`, such as a CLI's command name. */
-  aliases?: string[];
+  aliases?: Array<string>;
   connect: () => Promise<UsageAccount | null>;
 }

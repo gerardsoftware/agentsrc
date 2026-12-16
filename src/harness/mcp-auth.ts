@@ -34,7 +34,7 @@ export interface McpAuth {
   /** When true, login is scheduled only if `status()` confirms the manifest's endpoint URL. */
   requiresVerifiedUrl?: boolean;
   /** Checks authentication status for configured servers in `scope`. Keyed by server name. */
-  status: (scope: Scope, names: string[]) => Promise<Record<string, McpAuthStatus>>;
+  status: (scope: Scope, names: Array<string>) => Promise<Record<string, McpAuthStatus>>;
   /** Runs the harness's interactive login command for one server. */
   login: (scope: Scope, name: string, options: McpAuthOptions) => Promise<void>;
 }
@@ -44,7 +44,7 @@ export type StatusCommandResult = { ok: true; stdout: string } | { ok: false; re
 /** Runs a status command with a timeout and returns stdout or a concise failure reason. */
 export async function runStatusCommand(
   command: string,
-  args: string[],
+  args: Array<string>,
   options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }
 ): Promise<StatusCommandResult> {
   try {
@@ -73,7 +73,7 @@ export async function runStatusCommand(
 /** Runs an interactive harness login command with inherited stdio. */
 export async function runInteractiveLogin(
   command: string,
-  args: string[],
+  args: Array<string>,
   options: { cwd: string; env?: NodeJS.ProcessEnv; missingMessage: string }
 ): Promise<void> {
   const child = spawn(command, args, {
@@ -103,6 +103,9 @@ export async function runInteractiveLogin(
 }
 
 /** Maps a single status reason across every requested server name. */
-export function unknownStatuses(names: string[], reason: string): Record<string, McpAuthStatus> {
+export function unknownStatuses(
+  names: Array<string>,
+  reason: string
+): Record<string, McpAuthStatus> {
   return Object.fromEntries(names.map((name) => [name, { state: "unknown", detail: reason }]));
 }

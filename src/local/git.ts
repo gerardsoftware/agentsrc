@@ -53,7 +53,7 @@ export const PruneHint =
 /** Owners by excluded pattern, and one owner per name in each namespace of exclusive names. */
 interface Registry {
   version: 2;
-  paths: Record<string, string[]>;
+  paths: Record<string, Array<string>>;
   names: Record<string, Record<string, string>>;
 }
 
@@ -90,7 +90,7 @@ export async function findMainWorktree(root: string) {
  * an owner. Fails, and leaves the exclusions as they were, when Git tracks a path, when a
  * directory on the way to it is a link, or when another rule makes Git publish it anyway.
  */
-export async function excludeLocalPaths(scope: Scope, files: string[]) {
+export async function excludeLocalPaths(scope: Scope, files: Array<string>) {
   const repository = requireRepository(scope);
   const relative = await assertPrivatePaths(scope, files);
   const owner = await getOwner(repository, scope.root, { create: true });
@@ -123,7 +123,7 @@ export async function excludeLocalPaths(scope: Scope, files: string[]) {
  * in another repository, such as a nested one, that does not ignore it. Writes nothing. Returns the paths relative to
  * the work tree.
  */
-export async function assertPrivatePaths(scope: Scope, files: string[], purpose = "use") {
+export async function assertPrivatePaths(scope: Scope, files: Array<string>, purpose = "use") {
   const repository = requireRepository(scope);
   await Promise.all(files.map((file) => assertNoLinkedParent(scope, file)));
   const relative = await Promise.all(files.map((file) => toRepositoryPath(scope, file)));
@@ -148,7 +148,7 @@ export async function assertPrivatePaths(scope: Scope, files: string[], purpose 
  * as `assertPrivatePaths` does. Writes nothing in the repository, so a dry run and a check before
  * other changes can use it.
  */
-export async function assertExcludable(scope: Scope, files: string[]) {
+export async function assertExcludable(scope: Scope, files: Array<string>) {
   const repository = requireRepository(scope);
   const relative = await assertPrivatePaths(scope, files);
   // Git reads `core.excludesFile` after `info/exclude`, so the listed patterns decide only where
@@ -177,7 +177,7 @@ export async function assertExcludable(scope: Scope, files: string[]) {
  * As `assertPrivatePaths`, and also fails when a file is a link: a write would replace the file it
  * points to, which Git may publish.
  */
-export async function assertPrivateFiles(scope: Scope, files: string[]) {
+export async function assertPrivateFiles(scope: Scope, files: Array<string>) {
   const linked = await Promise.all(files.map((file) => isLink(file)));
   const first = files.find((_, index) => linked[index]);
 
@@ -194,7 +194,7 @@ export async function assertPrivateFiles(scope: Scope, files: string[]) {
  * Gives up this project's claim on paths after the local layer stopped using them. A path leaves
  * `info/exclude` only when no other live project still owns it.
  */
-export async function releaseLocalPaths(scope: Scope, files: string[]) {
+export async function releaseLocalPaths(scope: Scope, files: Array<string>) {
   if (files.length === 0) {
     return;
   }
@@ -215,7 +215,7 @@ export async function releaseLocalPaths(scope: Scope, files: string[]) {
  * Paths that the local manifest of another project or worktree keeps out of Git. A shared skill
  * there would never be published, because every worktree reads the same `info/exclude`.
  */
-export async function findForeignExclusions(root: string, files: string[]) {
+export async function findForeignExclusions(root: string, files: Array<string>) {
   if (files.length === 0) {
     return [];
   }
@@ -478,7 +478,7 @@ async function listWorktrees(root: string) {
   return resolved.filter((dir) => dir !== undefined);
 }
 
-async function assertUntracked(repository: string, relative: string[], purpose = "use") {
+async function assertUntracked(repository: string, relative: Array<string>, purpose = "use") {
   const tracked = await listTracked(repository, relative);
 
   if (tracked.length > 0) {
@@ -489,7 +489,7 @@ async function assertUntracked(repository: string, relative: string[], purpose =
 }
 
 /** Paths at or below `relative` that are in the index, which holds staged files too. */
-async function listTracked(repository: string, relative: string[]) {
+async function listTracked(repository: string, relative: Array<string>) {
   // Without a path, `ls-files` would list the whole index.
   if (relative.length === 0) {
     return [];
@@ -506,7 +506,11 @@ async function listTracked(repository: string, relative: string[]) {
 }
 
 /** The paths that Git does not ignore, with every exclude rule applied. `config` precedes the command. */
-async function findPublished(repository: string, relative: string[], config: string[] = []) {
+async function findPublished(
+  repository: string,
+  relative: Array<string>,
+  config: Array<string> = []
+) {
   if (relative.length === 0) {
     return [];
   }
@@ -709,7 +713,7 @@ async function readWorktreeIds(repository: string) {
     worktrees.set(mainId, main);
   }
 
-  let linked: string[] = [];
+  let linked: Array<string> = [];
 
   try {
     linked = await readdir(path.join(common, "worktrees"));
@@ -883,7 +887,7 @@ async function writeRegistry(repository: string, self: string, edit: (registry: 
   await writeExcludes(files.exclude, Object.keys(next.paths));
 }
 
-async function writeExcludes(file: string, patterns: string[]) {
+async function writeExcludes(file: string, patterns: Array<string>) {
   const text = (await readText(file)) ?? "";
   const lines = text.split("\n");
 
@@ -930,14 +934,14 @@ async function isLink(file: string) {
 }
 
 /** True when the Git command exits with 0. */
-async function succeeds(cwd: string, args: string[]) {
+async function succeeds(cwd: string, args: Array<string>) {
   const result = await gitStatus(cwd, args);
 
   return result.code === 0;
 }
 
 /** Runs Git and reports its exit code instead of failing on a non-zero one. */
-async function gitStatus(cwd: string, args: string[], input?: string) {
+async function gitStatus(cwd: string, args: Array<string>, input?: string) {
   try {
     return { code: 0, stderr: "", stdout: await git(cwd, args, input) };
   } catch (error) {
@@ -954,7 +958,7 @@ async function gitStatus(cwd: string, args: string[], input?: string) {
   }
 }
 
-async function git(cwd: string, args: string[], input?: string) {
+async function git(cwd: string, args: Array<string>, input?: string) {
   try {
     const pending = run("git", args, { cwd });
 

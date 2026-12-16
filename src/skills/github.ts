@@ -93,7 +93,9 @@ export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest 
       const content = Buffer.alloc(size);
       let offset = 0;
 
-      for await (const chunk of response.body) {
+      const body: ReadableStream<Uint8Array> = response.body;
+
+      for await (const chunk of body) {
         if (offset + chunk.length > size) {
           return;
         }
@@ -210,7 +212,7 @@ export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest 
   };
 }
 
-function appliesToSkill(file: string, dir: string, candidates: Entry[]) {
+function appliesToSkill(file: string, dir: string, candidates: Array<Entry>) {
   const owner = path.posix.dirname(file);
 
   return (
@@ -233,9 +235,9 @@ function readName(content: Buffer | undefined) {
 }
 
 /** Verify sibling names without assuming filesystem order. An exact name wins across containers. */
-function competingSkills(skills: Entry[], subpath: string | undefined, dir: string) {
+function competingSkills(skills: Array<Entry>, subpath: string | undefined, dir: string) {
   const root = path.posix.join(subpath?.replaceAll("\\", "/") ?? "", ".");
-  const candidates: Entry[] = [];
+  const candidates: Array<Entry> = [];
 
   if (dir === root) {
     return candidates;
@@ -292,7 +294,7 @@ function competingSkills(skills: Entry[], subpath: string | undefined, dir: stri
   return candidates;
 }
 
-function indexTree(entries: Entry[]) {
+function indexTree(entries: Array<Entry>) {
   const folders = new Map<string, { hash?: string; files: Map<string, GitHubBlob> }>();
   const directories = new Map<string, string>();
 

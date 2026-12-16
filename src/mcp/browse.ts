@@ -9,7 +9,7 @@ import type { Workspace } from "#workspace.ts";
 export async function getServerEntries(
   shared: Workspace,
   local: Workspace | undefined
-): Promise<BrowseEntry[]> {
+): Promise<Array<BrowseEntry>> {
   const rows = await getListedRows(shared, local);
 
   return rows.map(({ row, isLocal }) => {
@@ -37,7 +37,10 @@ export async function getServerEntries(
  * The servers that `update -i` and `remove -i` offer: the ones the workspace's manifests declare.
  * Only a server from a package has versions to update.
  */
-export function getServerChoices(workspace: Workspace, action: "update" | "remove"): ListEntry[] {
+export function getServerChoices(
+  workspace: Workspace,
+  action: "update" | "remove"
+): Array<ListEntry> {
   return Object.entries(workspace.manifest.mcp)
     .filter(([name]) => action === "remove" || isPackageServer(workspace, name))
     .map(([name, declared]) => ({

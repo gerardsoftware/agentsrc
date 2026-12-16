@@ -101,7 +101,7 @@ async function runReset(harness: string | undefined, options: ResetOptions, json
 
     const { agent, account } = selected;
     // Keep the request ID on stderr for recovery when stdout carries the result.
-    const ui = json ? { ...Ui, step: Ui.info } : Ui;
+    const ui = json ? { ...Ui, step: (message: string) => Ui.info(message) } : Ui;
     const result = await resetUsage(agent, account, options, ui);
 
     return result && { agent, ...result };

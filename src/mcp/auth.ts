@@ -26,7 +26,7 @@ export interface ServerAuthReport {
   name: string;
   url: string;
   local: boolean;
-  harnesses: HarnessAuthEntry[];
+  harnesses: Array<HarnessAuthEntry>;
 }
 
 export interface AuthServersOptions {
@@ -42,7 +42,7 @@ interface TargetServer {
   url: string;
   entry: McpEntry;
   workspace: Workspace;
-  adapters: Adapter[];
+  adapters: Array<Adapter>;
 }
 
 interface LoginStep {
@@ -69,7 +69,7 @@ const StateDescriptions = {
 export async function authServers(
   shared: Workspace,
   local: Workspace | undefined,
-  names: string[],
+  names: Array<string>,
   options: AuthServersOptions
 ) {
   if (options.json && !options.statusOnly && !options.dryRun) {
@@ -107,7 +107,7 @@ export async function authServers(
     return;
   }
 
-  const targets: TargetServer[] = eligible.map((item) => ({
+  const targets: Array<TargetServer> = eligible.map((item) => ({
     name: item.name,
     url: "url" in item.entry ? item.entry.url : "",
     entry: item.entry,
@@ -178,8 +178,11 @@ interface ManifestItem {
   workspace: Workspace;
 }
 
-function collectManifestEntries(shared: Workspace, local: Workspace | undefined): ManifestItem[] {
-  const items: ManifestItem[] = [];
+function collectManifestEntries(
+  shared: Workspace,
+  local: Workspace | undefined
+): Array<ManifestItem> {
+  const items: Array<ManifestItem> = [];
 
   for (const [name, declared] of Object.entries(shared.manifest.mcp)) {
     items.push({ name, entry: declared.entry, workspace: shared });
@@ -194,7 +197,7 @@ function collectManifestEntries(shared: Workspace, local: Workspace | undefined)
   return items;
 }
 
-function assertKnownServers(items: ManifestItem[], names: string[]) {
+function assertKnownServers(items: Array<ManifestItem>, names: Array<string>) {
   if (names.length === 0) {
     return;
   }
@@ -229,9 +232,9 @@ function hasAuthorizationHeader(headers: Record<string, string> | undefined) {
 }
 
 async function inspectAuthStatus(
-  targets: TargetServer[],
+  targets: Array<TargetServer>,
   quiet: boolean
-): Promise<ServerAuthReport[]> {
+): Promise<Array<ServerAuthReport>> {
   const spin = quiet ? undefined : Ui.spinner();
   spin?.start("Checking MCP authentication status...");
 
@@ -372,11 +375,11 @@ async function inspectAuthStatus(
 }
 
 function collectLoginSteps(
-  targets: TargetServer[],
-  reports: ServerAuthReport[],
+  targets: Array<TargetServer>,
+  reports: Array<ServerAuthReport>,
   force: boolean
-): LoginStep[] {
-  const steps: LoginStep[] = [];
+): Array<LoginStep> {
+  const steps: Array<LoginStep> = [];
 
   for (const [index, target] of targets.entries()) {
     const report = reports[index];
@@ -413,8 +416,8 @@ function collectLoginSteps(
   return steps;
 }
 
-async function runLoginWalkthrough(steps: LoginStep[], noBrowser: boolean) {
-  const failures: string[] = [];
+async function runLoginWalkthrough(steps: Array<LoginStep>, noBrowser: boolean) {
+  const failures: Array<string> = [];
   const warnedNoBrowser = new Set<HarnessId>();
 
   for (const [index, step] of steps.entries()) {
@@ -477,7 +480,7 @@ function serializeReport(report: ServerAuthReport): ConfigTable {
   return serialized;
 }
 
-function renderStatusReports(reports: ServerAuthReport[]) {
+function renderStatusReports(reports: Array<ServerAuthReport>) {
   for (const report of reports) {
     const title = report.local ? `${report.name} (local)` : report.name;
 
@@ -499,7 +502,7 @@ function formatHarnessLine(entry: HarnessAuthEntry) {
   return `${name.padEnd(14)} ${badge}${detail}`;
 }
 
-function renderDryRunPlan(steps: LoginStep[], reports: ServerAuthReport[]) {
+function renderDryRunPlan(steps: Array<LoginStep>, reports: Array<ServerAuthReport>) {
   if (steps.length === 0) {
     Ui.step(`Dry run · ${describeNoLogins(reports)}`);
 
@@ -513,7 +516,7 @@ function renderDryRunPlan(steps: LoginStep[], reports: ServerAuthReport[]) {
   Ui.box("Planned Logins (dry run)", lines);
 }
 
-function describeNoLogins(reports: ServerAuthReport[]) {
+function describeNoLogins(reports: Array<ServerAuthReport>) {
   const entries = reports.flatMap((report) => report.harnesses);
   const hasAuthenticated = entries.some((entry) => entry.state === "authenticated");
 
@@ -542,7 +545,7 @@ function classifyInstalled(
   return config.url === expectedUrl || config.serverUrl === expectedUrl ? "match" : "outdated";
 }
 
-function emitFollowUpHints(reports: ServerAuthReport[]) {
+function emitFollowUpHints(reports: Array<ServerAuthReport>) {
   const seen = new Set<string>();
 
   for (const report of reports) {

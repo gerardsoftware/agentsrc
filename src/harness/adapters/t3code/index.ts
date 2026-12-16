@@ -101,7 +101,7 @@ export type T3Variable = z.infer<typeof T3VariableSchema>;
 export type T3CanonicalServer = z.infer<typeof T3CanonicalServerSchema>;
 
 type RenderedT3Server =
-  | { command: string; args?: string[]; env?: Record<string, string> }
+  | { command: string; args?: Array<string>; env?: Record<string, string> }
   | { url: string; headers?: Record<string, string> };
 
 export const T3Code: Adapter = {
@@ -221,7 +221,7 @@ function assertGlobalScope(scope: Scope) {
   }
 }
 
-async function listServers(scope: Scope): Promise<HarnessServer[]> {
+async function listServers(scope: Scope): Promise<Array<HarnessServer>> {
   assertGlobalScope(scope);
   const file = settingsFilePath();
   const text = await readText(file);
@@ -525,7 +525,7 @@ function isSameOrigin(left: string, right: string) {
 
 function isSameStdioTarget(
   existing: z.infer<typeof T3StdioTransportSchema>,
-  rendered: { command: string; args?: string[] }
+  rendered: { command: string; args?: Array<string> }
 ): boolean {
   if (existing.command !== rendered.command) {
     return false;
@@ -547,7 +547,7 @@ function isSameStdioTarget(
   );
 }
 
-function extractPinnedNpxPackage(command: string, args: string[]): string | undefined {
+function extractPinnedNpxPackage(command: string, args: Array<string>): string | undefined {
   const [first, spec] = args;
 
   if (command !== "npx" || first !== "-y" || spec === undefined) {
@@ -572,12 +572,12 @@ function extractPinnedNpxPackage(command: string, args: string[]): string | unde
 
 function mergeVariables(
   declared: Record<string, string> | undefined,
-  existing: T3Variable[],
+  existing: Array<T3Variable>,
   caseInsensitive: boolean
-): ConfigTable[] {
+): Array<ConfigTable> {
   const sensitiveNames = new Set<string>();
 
-  const preserved: ConfigTable[] = existing.flatMap((variable) => {
+  const preserved: Array<ConfigTable> = existing.flatMap((variable) => {
     if (!variable.sensitive) {
       return [];
     }
@@ -587,7 +587,7 @@ function mergeVariables(
     return [toVariableTable(variable)];
   });
 
-  const plain: ConfigTable[] = Object.entries(declared ?? {}).flatMap(([name, value]) =>
+  const plain: Array<ConfigTable> = Object.entries(declared ?? {}).flatMap(([name, value]) =>
     sensitiveNames.has(caseInsensitive ? name.toLowerCase() : name)
       ? []
       : [{ name, sensitive: false, value }]
@@ -680,7 +680,7 @@ function inexpressible(name: string, reason: string) {
   return new OperationError(`t3code cannot express the MCP server ${name}: ${reason}.`);
 }
 
-function withEntries(key: string, value: string[] | Record<string, string>) {
+function withEntries(key: string, value: Array<string> | Record<string, string>) {
   return Object.keys(value).length === 0 ? {} : { [key]: value };
 }
 

@@ -86,7 +86,7 @@ export function parseUsage(text: string): Snapshot {
 
   const limits = parsed.reports.flatMap((report) => report.limits);
 
-  const windows = limits.flatMap((limit): Window[] => {
+  const windows = limits.flatMap((limit): Array<Window> => {
     const usedPercent = getUsedPercent(limit.amount);
 
     if (usedPercent === null) {

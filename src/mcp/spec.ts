@@ -7,7 +7,7 @@ export interface AddRequest {
   /** The positional argument: a server name, a URL, or a package. */
   spec: string;
   /** Everything after `--`. When present, `spec` is the server name. */
-  command: string[];
+  command: Array<string>;
   name: string | undefined;
   env: Record<string, string>;
   headers: Record<string, string>;
@@ -97,7 +97,7 @@ export function parseAddRequest(request: AddRequest): NamedEntry {
 }
 
 /** Splits `KEY=VALUE` flag values into a table. `flag` names the flag in the error message. */
-export function parsePairs(pairs: string[], flag: string) {
+export function parsePairs(pairs: Array<string>, flag: string) {
   const entries = pairs.map((pair) => {
     const separator = pair.indexOf("=");
 
@@ -105,7 +105,7 @@ export function parsePairs(pairs: string[], flag: string) {
       throw new UsageError(`${flag} needs KEY=VALUE, but got \`${pair}\`.`);
     }
 
-    return [pair.slice(0, separator), pair.slice(separator + 1)];
+    return [pair.slice(0, separator), pair.slice(separator + 1)] as const;
   });
 
   return Object.fromEntries(entries);
@@ -163,7 +163,7 @@ function getHostName(url: string) {
 
 function rejectFlags(
   request: AddRequest,
-  flags: ("env" | "headers" | "transport")[],
+  flags: Array<"env" | "headers" | "transport">,
   kind: string
 ) {
   const flagNames = { env: "--env", headers: "--header", transport: "--transport" };
@@ -182,6 +182,6 @@ function rejectFlags(
 }
 
 /** Leaves an empty list or table out of the entry. */
-function withEntries(key: string, value: string[] | Record<string, string>) {
+function withEntries(key: string, value: Array<string> | Record<string, string>) {
   return Object.keys(value).length === 0 ? {} : { [key]: value };
 }

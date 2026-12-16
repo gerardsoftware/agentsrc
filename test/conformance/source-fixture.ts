@@ -39,7 +39,7 @@ export async function writeSourceFixture(dir: string) {
 
       const content =
         file.base64 === undefined
-          ? Buffer.from(file.text ?? "", "utf-8")
+          ? Buffer.from(file.text ?? "", "utf8")
           : Buffer.from(file.base64, "base64");
 
       await mkdir(path.dirname(target), { recursive: true });
@@ -61,7 +61,7 @@ const GitEnv = {
   GIT_CONFIG_NOSYSTEM: "1",
 };
 
-export async function git(cwd: string, args: string[]) {
+export async function git(cwd: string, args: Array<string>) {
   const { stdout } = await run(
     "git",
     [

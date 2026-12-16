@@ -7,7 +7,7 @@ import { ListCommand } from "#commands/mcp/list.ts";
 import { RemoveCommand } from "#commands/mcp/remove.ts";
 import { UpdateCommand } from "#commands/mcp/update.ts";
 
-export function createMcpCommand(argv: string[]) {
+export function createMcpCommand(argv: Array<string>) {
   const separator = argv.indexOf("--");
   const tail = separator === -1 ? undefined : argv.slice(separator + 1);
 

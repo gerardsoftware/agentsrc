@@ -2,28 +2,30 @@
 
 ## Development
 
-Install the pinned Bun canary with [mise](https://mise.jdx.dev):
+Use Git 2.32 or later for the pre-commit hook. Install the pinned Node.js and Bun versions with
+[mise](https://mise.jdx.dev).
 
 ```bash
-mise install --locked bun
+mise install --locked node bun
 ```
 
-Install dependencies, then run the CLI locally:
+Install dependencies and the Vite+ pre-commit hook, then run the CLI locally.
 
 ```bash
 bun install
 bun run dev --help
 ```
 
-Before submitting a change, run:
+Before submitting a change, run the same checks as CI.
 
 ```bash
-bun run format:check
+bun run check --continue-on-error
 bun run test
-bun run lint
-bun run typecheck
 bun run build
 ```
+
+`bun run check` checks formatting, lint rules, and types. Use `bun run check:fix` to format files
+and apply safe lint fixes. The pre-commit hook applies these fixes to staged files.
 
 The full suite needs Git, Node.js 24 or later, npm, `zip` and `unzip` on your PATH. Use
 `bun run test` to run tests in a disposable copy. Pass filters after the command, for example

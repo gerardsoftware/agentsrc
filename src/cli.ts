@@ -19,7 +19,7 @@ const UsageErrorCodes = new Set(["COMMAND_NOT_FOUND", "PARSE", "VALIDATION"]);
  * Runs the CLI and returns its exit code: 0 for success, 1 for a failed operation, 2 for invalid
  * usage or an invalid manifest.
  */
-export async function runCli(argv: string[]) {
+export async function runCli(argv: Array<string>) {
   let isUsageFailure = false;
 
   // Crust reports every failure as exit code 1. This hook sees the error first, so the CLI can
@@ -91,7 +91,7 @@ export async function runCli(argv: string[]) {
 }
 
 /** Parse failures have no validated flags. Exclude arguments passed to a server command. */
-function hasFlag(argv: string[], name: string) {
+function hasFlag(argv: Array<string>, name: string) {
   const end = argv.indexOf("--");
   const flags = end === -1 ? argv : argv.slice(0, end);
 

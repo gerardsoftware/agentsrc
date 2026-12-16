@@ -1,20 +1,26 @@
-// oxlint-disable anti-slop/no-runtime-typeof -- This module is the boundary that gives a parsed config file its type.
+import { isDate } from "node:util/types";
 
 /** Any value that a TOML or JSON config file can hold. */
-export type ConfigValue = string | number | boolean | null | Date | ConfigValue[] | ConfigTable;
+export type ConfigValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | Date
+  | Array<ConfigValue>
+  | ConfigTable;
 
 export interface ConfigTable {
   [key: string]: ConfigValue;
 }
 
 export function isTable(value: ConfigValue | undefined): value is ConfigTable {
-  return (
-    typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date)
-  );
+  return typeof value === "object" && value !== null && !Array.isArray(value) && !isDate(value);
 }
 
 /** Follows `keys` down from `root`. Returns `undefined` when a key is absent on the way. */
-export function getValue(root: ConfigValue, keys: string[]): ConfigValue | undefined {
+export function getValue(root: ConfigValue, keys: Array<string>): ConfigValue | undefined {
   let node: ConfigValue | undefined = root;
 
   for (const key of keys) {
@@ -44,7 +50,7 @@ export function isSameValue(
     );
   }
 
-  if (left instanceof Date && right instanceof Date) {
+  if (isDate(left) && isDate(right)) {
     return left.getTime() === right.getTime();
   }
 

@@ -1,6 +1,5 @@
 import path from "node:path";
 
-// oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- These parsers validate untrusted provider responses, including string or epoch timestamps.
 import { z } from "zod";
 
 import { readCredentialsFile } from "#usage/auth.ts";
@@ -261,7 +260,7 @@ function readIdentity(token: string | undefined) {
 
   try {
     const parsed = IdentitySchema.safeParse(
-      JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"))
+      JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
     );
 
     return parsed.success ? parsed.data : null;

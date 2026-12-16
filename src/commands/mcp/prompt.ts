@@ -138,7 +138,7 @@ function validationMessage(value: string | undefined, validate: (value: string) 
   }
 }
 
-async function promptForCommand(args: string[], signal: AbortSignal) {
+async function promptForCommand(args: Array<string>, signal: AbortSignal) {
   const executable = await Ui.text({
     message: "Executable (without arguments)",
     placeholder: "node",

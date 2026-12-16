@@ -14,7 +14,7 @@ import type { Workspace } from "#workspace.ts";
 export async function getSkillEntries(
   shared: Workspace,
   local: Workspace | undefined
-): Promise<BrowseEntry[]> {
+): Promise<Array<BrowseEntry>> {
   const rows = await getListedRows(shared, local);
 
   return await Promise.all(
@@ -29,7 +29,7 @@ export async function getSkillEntries(
         name: row.name,
         status: item.status?.text,
         description,
-        fields: [...item.fields, ["Path", item.location]] satisfies [string, string][],
+        fields: [...item.fields, ["Path", item.location]] satisfies Array<[string, string]>,
         file: isInstalled ? file : undefined,
         fileLabel: "edit",
         folder: isInstalled ? dir : undefined,
@@ -41,7 +41,7 @@ export async function getSkillEntries(
 }
 
 /** The skills that `update -i` and `remove -i` offer: the ones the workspace's manifests declare. */
-export async function getSkillChoices(workspace: Workspace): Promise<ListEntry[]> {
+export async function getSkillChoices(workspace: Workspace): Promise<Array<ListEntry>> {
   const rows = await getSkillRows(workspace);
 
   return await Promise.all(

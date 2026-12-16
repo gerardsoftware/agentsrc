@@ -11,7 +11,7 @@ import type { Scope } from "#scope.ts";
 import { readText } from "#util/read-text.ts";
 
 /** Skills in `dir`: each sub-directory, or link to one, that holds a `SKILL.md`. */
-export async function listSkillDirs(dir: string): Promise<HarnessSkill[]> {
+export async function listSkillDirs(dir: string): Promise<Array<HarnessSkill>> {
   if (!existsSync(dir)) {
     return [];
   }
@@ -27,15 +27,21 @@ export async function listSkillDirs(dir: string): Promise<HarnessSkill[]> {
 export async function findSkillDir(dir: string, name: string) {
   const target = path.join(dir, name);
 
-  const stats = await lstat(target).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") {
+  const stats = await readSkillStats(target);
+
+  return stats === undefined ? undefined : { dir: target, name };
+}
+
+async function readSkillStats(target: string) {
+  try {
+    return await lstat(target);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return;
     }
 
     throw error;
-  });
-
-  return stats === undefined ? undefined : { dir: target, name };
+  }
 }
 
 /**
@@ -108,7 +114,7 @@ export async function isManagedSkillTarget(
   target: string,
   source: string,
   canonical: string,
-  previousSources: readonly string[] = []
+  previousSources: ReadonlyArray<string> = []
 ) {
   if (await isOwnedSkill(target, source)) {
     return true;
@@ -131,13 +137,7 @@ export async function isOwnedSkill(target: string, canonical: string) {
     return true;
   }
 
-  const stats = await lstat(target).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") {
-      return;
-    }
-
-    throw error;
-  });
+  const stats = await readSkillStats(target);
 
   if (stats === undefined) {
     return false;
@@ -163,7 +163,7 @@ async function copySkill(source: string, target: string) {
 }
 
 /** Validate paths before replacing the destination with the prepared skill files. */
-export async function writeSkillDirectory(target: string, files: SkillFile[]) {
+export async function writeSkillDirectory(target: string, files: Array<SkillFile>) {
   const destinations = files.map((file) => {
     const destination = path.resolve(target, file.path);
 

@@ -199,15 +199,15 @@ export function setFrontmatterName(raw: string, name: string) {
 }
 
 /** A renamed skill's files: its `SKILL.md` gets the new name in the frontmatter, as skills.sh installs it. */
-export function renameSkillFiles(files: SkillFile[], name: string) {
+export function renameSkillFiles(files: Array<SkillFile>, name: string) {
   return files.map((file) => {
     if (file.path !== "SKILL.md") {
       return file;
     }
 
-    const content = setFrontmatterName(file.content.toString("utf-8"), name);
+    const content = setFrontmatterName(file.content.toString("utf8"), name);
 
-    return { ...file, content: Buffer.from(content, "utf-8") };
+    return { ...file, content: Buffer.from(content, "utf8") };
   });
 }
 
@@ -218,7 +218,7 @@ export function renameSkillFiles(files: SkillFile[], name: string) {
  */
 export async function discoverSkills(
   root: string,
-  options: { subpath: string | undefined; requested: string[] | undefined }
+  options: { subpath: string | undefined; requested: Array<string> | undefined }
 ) {
   const named = (options.requested ?? []).filter((name) => name !== "*");
   const includeInternal = named.length > 0 || isInternalSkillsEnabled();
@@ -233,7 +233,7 @@ export async function discoverSkills(
 }
 
 /** The skills that `names` select: an exact name first, then a name that differs only in case or separators. */
-export function filterSkills(skills: DiscoveredSkill[], names: string[]) {
+export function filterSkills(skills: Array<DiscoveredSkill>, names: Array<string>) {
   const selected = new Set(
     names.flatMap((input) => {
       const exact = skills.filter((skill) => skill.name.toLowerCase() === input.toLowerCase());
@@ -296,9 +296,9 @@ async function searchSkills(root: string, subpath: string | undefined, options: 
     );
   };
 
-  const skills: DiscoveredSkill[] = [];
+  const skills: Array<DiscoveredSkill> = [];
 
-  const keep = async (dirs: string[]) => {
+  const keep = async (dirs: Array<string>) => {
     const found = await Promise.all(dirs.map(read));
 
     for (const skill of found) {
@@ -347,7 +347,11 @@ async function searchSkills(root: string, subpath: string | undefined, options: 
 }
 
 /** Sub-directories of `dir` that hold a `SKILL.md`. The search stops below a skill. */
-async function findChildSkillDirs(dir: string, maxDepth: number, depth = 1): Promise<string[]> {
+async function findChildSkillDirs(
+  dir: string,
+  maxDepth: number,
+  depth = 1
+): Promise<Array<string>> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
 
   const found = await Promise.all(
@@ -370,7 +374,7 @@ async function findChildSkillDirs(dir: string, maxDepth: number, depth = 1): Pro
 }
 
 /** Every directory with a `SKILL.md`, up to five levels deep. */
-async function findAllSkillDirs(dir: string, depth: number): Promise<string[]> {
+async function findAllSkillDirs(dir: string, depth: number): Promise<Array<string>> {
   if (depth > FallbackDepth) {
     return [];
   }
@@ -395,7 +399,7 @@ async function readSkill(dir: string, includeInternal: boolean) {
   let parsed: ReturnType<typeof parseFrontmatter>;
 
   try {
-    parsed = parseFrontmatter(await readFile(file, "utf-8"));
+    parsed = parseFrontmatter(await readFile(file, "utf8"));
   } catch (error) {
     const reason = error instanceof Error ? error.message : "it cannot be read";
     Ui.warn(`Skipped ${label}: ${sanitizeMetadata(reason)}`);
@@ -486,11 +490,11 @@ async function getSkillsShDirs(root: string) {
 interface Plugin {
   base: string;
   name: string | undefined;
-  skills: string[];
+  skills: Array<string>;
 }
 
 /** The plugins that `.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json` declare. */
-async function readPlugins(root: string): Promise<Plugin[]> {
+async function readPlugins(root: string): Promise<Array<Plugin>> {
   const [marketplaceValue, pluginValue] = await Promise.all([
     readJsonFile(path.join(root, ".claude-plugin/marketplace.json")),
     readJsonFile(path.join(root, ".claude-plugin/plugin.json")),
@@ -525,7 +529,7 @@ async function readPlugins(root: string): Promise<Plugin[]> {
 }
 
 /** Directories that hold the skills of declared plugins. */
-function getPluginSkillDirs(root: string, plugins: Plugin[]) {
+function getPluginSkillDirs(root: string, plugins: Array<Plugin>) {
   return plugins.flatMap((plugin) => [
     ...plugin.skills
       .filter((skill) => skill.startsWith("./"))
@@ -536,7 +540,7 @@ function getPluginSkillDirs(root: string, plugins: Plugin[]) {
 }
 
 /** Skill directory to plugin name, for plugins that list their skills. */
-function getPluginGroupings(root: string, plugins: Plugin[]) {
+function getPluginGroupings(root: string, plugins: Array<Plugin>) {
   const pairs = plugins.flatMap((plugin) => {
     const { name } = plugin;
 
@@ -591,8 +595,8 @@ const LastC1 = 0x9f;
  * codes and control characters other than tab and line feed.
  */
 function stripTerminalEscapes(value: string) {
-  const codes = [...value].map((char) => char.codePointAt(0) ?? 0);
-  const kept: number[] = [];
+  const codes = Array.from(value, (char) => char.codePointAt(0) ?? 0);
+  const kept: Array<number> = [];
   let index = 0;
 
   while (index < codes.length) {
@@ -619,7 +623,7 @@ function stripTerminalEscapes(value: string) {
 }
 
 /** The index after the escape sequence that starts at `start`. */
-function skipEscape(codes: number[], start: number) {
+function skipEscape(codes: Array<number>, start: number) {
   const kind = String.fromCodePoint(codes[start + 1] ?? 0);
 
   if (kind === "[") {

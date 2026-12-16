@@ -19,7 +19,7 @@ export interface Layer {
 
 export interface Layers {
   /** Lowest precedence first. The last layer is the scope's own manifest. */
-  layers: Layer[];
+  layers: Array<Layer>;
   /** SHA-256 of every remote manifest that was read, by URL. */
   remoteHashes: Record<string, string>;
 }
@@ -52,9 +52,9 @@ export async function resolveLayers(
 
 async function readLayers(
   location: ManifestLocation,
-  ancestors: string[],
+  ancestors: Array<string>,
   reading: Reading
-): Promise<Layer[]> {
+): Promise<Array<Layer>> {
   const id = describeLocation(location);
 
   if (ancestors.includes(id)) {
@@ -68,7 +68,7 @@ async function readLayers(
   const isRoot = ancestors.length === 0;
   const text = await readManifestText(location, isRoot, reading);
   const manifest = parseManifest(text, location);
-  const inherited: Layer[] = [];
+  const inherited: Array<Layer> = [];
 
   for (const item of manifest.extends) {
     const next = resolveItem(item, location);

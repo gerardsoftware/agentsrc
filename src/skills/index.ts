@@ -68,7 +68,7 @@ export interface SkillRow {
   declaredIn: string | undefined;
   /** True for a skill of the local manifest. */
   local: boolean;
-  harnesses?: HarnessId[];
+  harnesses?: Array<HarnessId>;
 }
 
 /**
@@ -86,7 +86,7 @@ export async function installSkills(
 interface SkillCheck {
   scope: Scope;
   lock: SkillPlan["lock"];
-  skills: DeclaredSkill[];
+  skills: Array<DeclaredSkill>;
 }
 
 /** Check both layers together after all skill and MCP writes release the workspace lock. */
@@ -94,7 +94,7 @@ export async function withSkillInstalls<T>(
   shared: Workspace,
   run: (install: typeof installSkills) => Promise<T>
 ) {
-  const checks: SkillCheck[] = [];
+  const checks: Array<SkillCheck> = [];
 
   const result = await withLocalState(shared, () =>
     run((workspace, { force, checkUpdates = true }) =>
@@ -124,7 +124,7 @@ export async function addSkills(
   workspace: Workspace,
   source: string,
   options: {
-    skills: string[] | undefined;
+    skills: Array<string> | undefined;
     rename: string | undefined;
     copy: boolean;
     list: boolean;
@@ -233,13 +233,13 @@ export async function addSkills(
 }
 
 /** Checks upstream for the named skills or every managed skill and advances changed pins. */
-export async function updateSkills(workspace: Workspace, names: string[]) {
+export async function updateSkills(workspace: Workspace, names: Array<string>) {
   await withLocalState(workspace, async () => {
     await runUpdate(workspace, names);
   });
 }
 
-async function runUpdate(workspace: Workspace, names: string[]) {
+async function runUpdate(workspace: Workspace, names: Array<string>) {
   const declared = new Set(Object.keys(workspace.manifest.skills));
   const unknown = names.filter((name) => !declared.has(name));
 
@@ -321,7 +321,7 @@ export function describeSkillRow(row: SkillRow, shared: Workspace, verbose: bool
   const source = row.source === undefined ? undefined : displayPath(row.source);
   // A Git source ends with the commit it is pinned to; the list shows it only in --verbose.
   const pinned = source?.match(/^(?<base>.+)[#@](?<ref>[0-9a-f]{7,40})$/iu)?.groups;
-  const fields: [string, string][] = [];
+  const fields: Array<[string, string]> = [];
 
   if (row.harnesses?.length) {
     fields.push(["Agents", describeHarnesses(row.harnesses)]);
@@ -355,7 +355,7 @@ export function describeSkillRow(row: SkillRow, shared: Workspace, verbose: bool
  * Deletes each skill from the scope's manifest, or writes `name = false` for an inherited one,
  * then installs, which removes the files and the lock entries.
  */
-export async function removeSkills(workspace: Workspace, names: string[]) {
+export async function removeSkills(workspace: Workspace, names: Array<string>) {
   if (names.length === 0) {
     throw new UsageError("Name at least one skill to remove.");
   }
@@ -365,7 +365,7 @@ export async function removeSkills(workspace: Workspace, names: string[]) {
   });
 }
 
-async function runRemove(workspace: Workspace, names: string[]) {
+async function runRemove(workspace: Workspace, names: Array<string>) {
   const ownNames = await Promise.all(names.map((name) => hasOwnEntry(workspace, name)));
 
   const unknown = names.filter(
@@ -442,7 +442,7 @@ async function warnOutdated({ scope, lock, skills }: SkillCheck, cache: SourceCa
 
 interface InstallOptions {
   skipMissing?: boolean;
-  checks?: SkillCheck[];
+  checks?: Array<SkillCheck>;
   operation?: "update";
   force: boolean;
   /** Skills whose `ref` is resolved again. */
@@ -500,7 +500,7 @@ async function prepareInstall(
 }
 
 /** Missing upstream skills keep even their existing links and local edits. */
-function skipMissingPins(plan: SkillPlan, skipped: Set<string>, missing: string[]) {
+function skipMissingPins(plan: SkillPlan, skipped: Set<string>, missing: Array<string>) {
   for (const name of missing) {
     skipped.add(name);
     plan.links.delete(name);
@@ -726,7 +726,11 @@ async function runPrune(workspace: Workspace): Promise<Set<string>> {
  * Checks, before anything is written, every path that the local layer's plan removes or writes. It
  * never deletes or writes a path that Git tracks or stages, or one behind a linked directory.
  */
-async function assertPathsUsable(workspace: Workspace, plan: SkillPlan, declared: DeclaredSkill[]) {
+async function assertPathsUsable(
+  workspace: Workspace,
+  plan: SkillPlan,
+  declared: Array<DeclaredSkill>
+) {
   const { scope } = workspace;
 
   if (scope.kind === "project" && scope.local) {
@@ -757,7 +761,7 @@ function getRemovedPaths(scope: Scope, plan: SkillPlan) {
  * Everything the local layer writes: its manifest and locks, and each skill's canonical copy and
  * harness links. The skill paths are the same as in the shared layer, so each is excluded by name.
  */
-function getLocalPaths(scope: Scope, declared: DeclaredSkill[]) {
+function getLocalPaths(scope: Scope, declared: Array<DeclaredSkill>) {
   const files = [manifestPath(scope), agentsLockPath(scope), skillsLockPath(scope)];
 
   const skills = declared.flatMap((skill) => [
@@ -793,7 +797,7 @@ function getReleasedPaths(scope: Scope, plan: SkillPlan) {
   return [...new Set([...removed, ...unlinked, ...formerSources])];
 }
 
-function unknownSkills(workspace: Workspace, names: string[]) {
+function unknownSkills(workspace: Workspace, names: Array<string>) {
   const hints = names.map((name) => describePeerName(workspace, "skills", name)).join("");
 
   return new UsageError(
@@ -802,7 +806,7 @@ function unknownSkills(workspace: Workspace, names: string[]) {
 }
 
 /** Warns when a mutable source can no longer restore its locked content. */
-function warnChangedSources(prepared: PreparedSkill[]) {
+function warnChangedSources(prepared: Array<PreparedSkill>) {
   const changed = prepared.flatMap((item) => {
     const pinned = getPinnedEntry(item);
     const isChecked = pinned !== undefined && pinned.hash !== "";
@@ -840,7 +844,7 @@ function warnAboutHarnesses(plan: SkillPlan) {
   }
 }
 
-function frozenError(problems: string[]) {
+function frozenError(problems: Array<string>) {
   Ui.hint(`Run ${Ui.code("arc sync")} locally, then commit the changes.`);
 
   return new OperationError(
@@ -851,7 +855,7 @@ function frozenError(problems: string[]) {
   );
 }
 
-async function selectSkillReplacements(workspace: Workspace, names: string[]) {
+async function selectSkillReplacements(workspace: Workspace, names: Array<string>) {
   if (workspace.flags.yes || workspace.flags.dryRun || !Ui.isInteractive()) {
     return [];
   }
@@ -859,7 +863,7 @@ async function selectSkillReplacements(workspace: Workspace, names: string[]) {
   return await Ui.select("Which existing skills do you want to replace?", names.toSorted(), false);
 }
 
-async function selectSkills(found: DiscoveredSkill[], requested: string[] | undefined) {
+async function selectSkills(found: Array<DiscoveredSkill>, requested: Array<string> | undefined) {
   if (requested?.includes("*")) {
     return found;
   }
@@ -896,7 +900,7 @@ async function selectSkills(found: DiscoveredSkill[], requested: string[] | unde
   return filterSkills(found, chosen);
 }
 
-function listNames(skills: DiscoveredSkill[]) {
+function listNames(skills: Array<DiscoveredSkill>) {
   return skills.map((skill) => skill.name).join(", ");
 }
 
@@ -924,7 +928,10 @@ function withoutUndefined(entry: SkillEntry): SkillEntry {
 }
 
 /** Overlays own entries using the same local-source anchoring as manifest loading. */
-function withDeclaredEntries(workspace: Workspace, entries: { name: string; entry: SkillEntry }[]) {
+function withDeclaredEntries(
+  workspace: Workspace,
+  entries: Array<{ name: string; entry: SkillEntry }>
+) {
   const declaredIn = { kind: "file", path: workspace.manifestFile } as const;
   const manifestDir = path.dirname(workspace.manifestFile);
 
@@ -956,7 +963,7 @@ async function hasOwnEntry(workspace: Workspace, name: string) {
   return isTable(skills) && skills[name] !== undefined;
 }
 
-export async function getSkillRows(workspace: Workspace): Promise<SkillRow[]> {
+export async function getSkillRows(workspace: Workspace): Promise<Array<SkillRow>> {
   const { scope } = workspace;
   const lock = await loadSkillsLock(scope);
   const managed = new Set(workspace.lock.skills);
@@ -989,7 +996,7 @@ export async function getSkillRows(workspace: Workspace): Promise<SkillRow[]> {
     ...onDisk.map((skill) => skill.name),
   ]);
 
-  const untrackedRows = [...untrackedNames].flatMap((name): SkillRow[] => {
+  const untrackedRows = [...untrackedNames].flatMap((name): Array<SkillRow> => {
     // A name of the other manifest is not untracked here, and must never be offered for import.
     if (declaredNames.has(name) || managed.has(name) || workspace.peer?.skills.has(name)) {
       return [];

@@ -24,7 +24,7 @@ const GlobalVersion = 3;
 interface LockedSkillSource {
   dir: string;
   /** The installation paths that contain or lead to the original files. */
-  protectedPaths: string[];
+  protectedPaths: Array<string>;
 }
 
 /** One skill in a skills lock. */
@@ -34,7 +34,7 @@ export interface LockedSkill {
   sourceType: string;
   sourceUrl?: string;
   /** Original directories and former sources still used by generated installations. */
-  sourceDirectories?: LockedSkillSource[];
+  sourceDirectories?: Array<LockedSkillSource>;
   ref?: string;
   /** The skill's `SKILL.md` inside the source, such as `skills/pdf/SKILL.md`. */
   skillPath?: string;
@@ -113,7 +113,11 @@ const KnownGlobalFields = new Set(Object.keys(GlobalEntrySchema.shape));
  * skill's hash from the GitHub Trees API, which is the Git tree hash; every other entry uses the
  * skills.sh content hash.
  */
-export function hashLockedFiles(lockKind: Scope["kind"], sourceType: string, files: SkillFile[]) {
+export function hashLockedFiles(
+  lockKind: Scope["kind"],
+  sourceType: string,
+  files: Array<SkillFile>
+) {
   return lockKind === "global" && sourceType === "github"
     ? hashGitTree(files)
     : hashSkillFiles(files);

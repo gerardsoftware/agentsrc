@@ -59,7 +59,7 @@ export async function discoverImports(scope: Scope, excluded?: ExcludedNames) {
 
   const lock = await readSkillsLock(scope);
   const canonical = await listSkillDirs(skillsDir(scope));
-  const skills: (ImportCandidate<SkillEntry> & { directory: string })[] = [];
+  const skills: Array<ImportCandidate<SkillEntry> & { directory: string }> = [];
   const seen = new Set<string>();
 
   const privateDirs = await resolvePrivateDirs(scope, excluded);
@@ -86,7 +86,7 @@ export async function discoverImports(scope: Scope, excluded?: ExcludedNames) {
     });
   }
 
-  const mcp: ImportCandidate<McpEntry>[] = [];
+  const mcp: Array<ImportCandidate<McpEntry>> = [];
 
   for (const adapter of discoverable) {
     if (hasSkills(adapter) && !readsCanonicalSkills(adapter, scope)) {

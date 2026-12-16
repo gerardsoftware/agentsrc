@@ -3,7 +3,7 @@ import { once } from "node:events";
 
 import { OperationError } from "#errors.ts";
 
-const SystemOpeners: Partial<Record<NodeJS.Platform, [string, ...string[]]>> = {
+const SystemOpeners: Partial<Record<NodeJS.Platform, [string, ...Array<string>]>> = {
   darwin: ["open"],
   win32: ["explorer"],
 };

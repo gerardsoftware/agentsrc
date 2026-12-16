@@ -75,7 +75,7 @@ export function startMutation(flags: {
 }
 
 interface ParsedFlags {
-  agent: string[] | undefined;
+  agent: Array<string> | undefined;
   "dry-run": boolean | undefined;
   global: boolean | undefined;
   local?: boolean | undefined;
@@ -177,7 +177,7 @@ export async function preflightServers(shared: Workspace, options: { force: bool
 }
 
 /** `--agent` accepts repeated flags and comma-separated ids. */
-export function parseAgents(values: string[] | undefined): HarnessId[] | undefined {
+export function parseAgents(values: Array<string> | undefined): Array<HarnessId> | undefined {
   if (values === undefined || values.length === 0) {
     return undefined;
   }
@@ -220,7 +220,7 @@ export async function chooseNames(
   checklist: {
     title: string;
     verb: "update" | "remove";
-    entries: ListEntry[];
+    entries: Array<ListEntry>;
     /** What to say when nothing can be chosen, such as "No skills to update." */
     empty: string;
   }

@@ -8,7 +8,7 @@ export async function readCredentialsFile<T>(
   schema: z.ZodType<T>
 ): Promise<T | null> {
   try {
-    return schema.parse(JSON.parse(await readFile(file, "utf-8")));
+    return schema.parse(JSON.parse(await readFile(file, "utf8")));
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return null;
