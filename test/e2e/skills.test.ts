@@ -1,5 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
-import { lstat, readlink, realpath, rm } from "node:fs/promises";
+import { lstat, readlink, realpath, rm, utimes } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -166,6 +166,48 @@ test("sync records both domains in the lock and links installed skills", async (
   const result1 = await sandbox.agents(["sync", "--frozen-lockfile"]);
 
   expect(result1.code).toBe(0);
+});
+
+test("a current sync preserves both lockfiles and still reports outdated skills", async () => {
+  const sandbox = await createProject();
+  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  expect(added.code).toBe(0);
+  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": `${Alpha}New content\n` });
+
+  const files = [".agents/agents.lock", "skills-lock.json"].map((file) =>
+    path.join(sandbox.project, file)
+  );
+
+  const original = new Date("2020-01-01T00:00:00Z");
+  await Promise.all(files.map((file) => utimes(file, original, original)));
+
+  const result = await sandbox.agents(["sync"]);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("Outdated skills: alpha.");
+  const locks = await Promise.all(files.map((file) => lstat(file)));
+  expect(locks.map((lock) => lock.mtime)).toEqual([original, original]);
+});
+
+test("--no-update skips upstream checks but repairs missing agent links outside CI", async () => {
+  const sandbox = await createProject();
+  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  expect(added.code).toBe(0);
+  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": `${Alpha}New content\n` });
+  const link = path.join(sandbox.project, ".claude/skills/alpha");
+  await rm(link, { recursive: true });
+
+  const result = await sandbox.agents(["sync", "--no-update", "--no-ci"]);
+  expect(result.code).toBe(0);
+  expect(result.stderr).not.toContain("Outdated skills");
+  expect(await readFileText(link, "SKILL.md")).toBe(Alpha);
+});
+
+test("--no-ci skips even manifest validation on CI through the install alias", async () => {
+  const sandbox = await createSandbox();
+  await writeFiles(sandbox.project, { ".agents/agents.toml": 'agents = "codex"\n' });
+  const result = await sandbox.agents(["install", "--no-ci"], { CI: "true" });
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("Skipping sync");
 });
 
 test.each([

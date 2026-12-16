@@ -25,7 +25,16 @@ export const SyncCommand = defineCommand(
   },
   (command) =>
     command
-      .flags({ ...CommonFlagDefs, ...MutationFlagDefs, ...InstallFlagDefs })
+      .flags({
+        ...CommonFlagDefs,
+        ...MutationFlagDefs,
+        ...InstallFlagDefs,
+        ci: { type: "boolean", description: "Use --no-ci to skip sync when CI is set." },
+        update: {
+          type: "boolean",
+          description: "Use --no-update to skip checking for skill updates.",
+        },
+      })
       .action(async ({ flags }) => {
         startMutation(flags);
 
@@ -33,6 +42,12 @@ export const SyncCommand = defineCommand(
 
         if (["0", "false", "no"].includes(syncSetting.toLowerCase())) {
           Ui.info(`Skipping sync because AGENTS_SYNC=${syncSetting}.`);
+
+          return;
+        }
+
+        if (flags.ci === false && process.env.CI) {
+          Ui.info("Skipping sync because CI is set and --no-ci was passed.");
 
           return;
         }
@@ -49,7 +64,7 @@ export const SyncCommand = defineCommand(
           return;
         }
 
-        const options = { force: flags.force ?? false };
+        const options = { force: flags.force ?? false, checkUpdates: flags.update ?? true };
 
         // No other run changes the local layer between the preflight and the steps it checked.
         await withSkillInstalls(shared, async (installSkills) => {

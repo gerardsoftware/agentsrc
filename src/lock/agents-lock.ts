@@ -75,7 +75,12 @@ export async function writeAgentsLock(scope: Scope, lock: AgentsLock) {
     version: Version,
   };
 
-  await writeFileAtomic(agentsLockPath(scope), `${JSON.stringify(sorted, undefined, 2)}\n`);
+  const file = agentsLockPath(scope);
+  const text = `${JSON.stringify(sorted, undefined, 2)}\n`;
+
+  if ((await readText(file)) !== text) {
+    await writeFileAtomic(file, text);
+  }
 }
 
 function sortKeys<Value>(record: Record<string, Value>) {
