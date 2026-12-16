@@ -37,7 +37,7 @@
     "test": "bun run scripts/test.ts",
     "dev": "bun run ./src/index.ts",
     "changeset": "changeset",
-    "version-packages": "changeset version && bun install --lockfile-only --ignore-scripts",
+    "version-packages": "changeset version && vp fmt CHANGELOG.md && bun install --lockfile-only --ignore-scripts",
     "release": "bun run build && changeset publish",
     "compile": "bun run scripts/compile.ts"
   },
