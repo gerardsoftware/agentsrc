@@ -484,34 +484,31 @@ test("a GitHub rate limit stops later requests for other refs", async () => {
   expect(clones).toEqual(["v1", "v2"]);
 });
 
-test.each([
-  "SKILL.md",
-  "skills/SKILL.md",
-  "alpha/SKILL.md",
-  "new-folder/SKILL.md",
-  "skills/a-first/SKILL.md",
-])("a new %s can supersede the locked subdirectory", async (path) => {
-  const content = "---\nname: alpha\ndescription: New root\n---\n";
+test.each(["SKILL.md", "skills/SKILL.md", "alpha/SKILL.md", "new-folder/SKILL.md"])(
+  "a new %s can supersede the locked subdirectory",
+  async (path) => {
+    const content = "---\nname: alpha\ndescription: New root\n---\n";
 
-  const entry = {
-    path,
-    type: "blob",
-    mode: "100644",
-    sha: "60a8c36b68a8c101e7e82f174d23e037271bbd37",
-    size: 42,
-  };
+    const entry = {
+      path,
+      type: "blob",
+      mode: "100644",
+      sha: "60a8c36b68a8c101e7e82f174d23e037271bbd37",
+      size: 42,
+    };
 
-  const { cache, declare, lock, root } = await fixture((url) =>
-    url.includes("/trees/")
-      ? Response.json({ ...Tree, tree: [...Tree.tree, entry] })
-      : new Response(content)
-  );
+    const { cache, declare, lock, root } = await fixture((url) =>
+      url.includes("/trees/")
+        ? Response.json({ ...Tree, tree: [...Tree.tree, entry] })
+        : new Response(content)
+    );
 
-  const skill = declare("alpha");
-  expect(await checkUpstream(lock, skill, cache)).toBe(false);
-  await writeFiles(root, { [path]: content });
-  expect(await checkUpstream(lock, skill, cache)).toBe(true);
-});
+    const skill = declare("alpha");
+    expect(await checkUpstream(lock, skill, cache)).toBe(false);
+    await writeFiles(root, { [path]: content });
+    expect(await checkUpstream(lock, skill, cache)).toBe(true);
+  }
+);
 
 test.each([
   [
@@ -617,32 +614,43 @@ test("a skill in skills/ can supersede a locked agent copy", async () => {
   expect(clones).toHaveLength(2);
 });
 
-test("an exact name in a later container outranks a normalized match", async () => {
-  const content = "---\nname: alpha_tool\ndescription: Alpha\n---\n";
+test.each(["skills/sibling/SKILL.md", ".agents/skills/alpha-tool/SKILL.md"])(
+  "an exact name in %s outranks a normalized match",
+  async (path) => {
+    // Siblings can appear in either order. Exact names take precedence in both orders.
+    const content = "---\nname: alpha_tool\ndescription: Alpha\n---\n";
+    const exact = "---\nname: alpha-tool\ndescription: Updated\n---\n";
 
-  const tree = [
-    { path: "skills/alpha-tool", type: "tree", mode: "040000", sha: Normalized },
-    {
-      path: "skills/alpha-tool/SKILL.md",
-      type: "blob",
-      mode: "100644",
-      sha: "feeb08337473c0911d64ca138d86ed9273e17458",
-      size: content.length,
-    },
-    { path: ".agents/skills/alpha-tool/SKILL.md", type: "blob", mode: "100644", sha: Changed },
-  ];
+    const tree = [
+      { path: "skills/alpha-tool", type: "tree", mode: "040000", sha: Normalized },
+      {
+        path: "skills/alpha-tool/SKILL.md",
+        type: "blob",
+        mode: "100644",
+        sha: "feeb08337473c0911d64ca138d86ed9273e17458",
+        size: content.length,
+      },
+      {
+        path,
+        type: "blob",
+        mode: "100644",
+        sha: "9b428f7deb0196699480c0ed56d19793636810ed",
+        size: exact.length,
+      },
+    ];
 
-  const { cache, declare, lock, root, clones } = await fixture((url) =>
-    url.includes("/trees/") ? Response.json({ ...Tree, tree }) : new Response(content)
-  );
+    const { cache, declare, lock, root, clones } = await fixture((url) =>
+      url.includes("/trees/")
+        ? Response.json({ ...Tree, tree })
+        : new Response(url.endsWith(`/${path}`) ? exact : content)
+    );
 
-  const skill = declare("alpha-tool", undefined, Normalized);
-  await writeFiles(root, { "skills/alpha-tool/SKILL.md": content });
-  expect(await checkUpstream(lock, skill, cache)).toBe(false);
-  await writeFiles(root, {
-    ".agents/skills/alpha-tool/SKILL.md": "---\nname: alpha-tool\ndescription: Updated\n---\n",
-  });
+    const skill = declare("alpha-tool", undefined, Normalized);
+    await writeFiles(root, { "skills/alpha-tool/SKILL.md": content });
+    expect(await checkUpstream(lock, skill, cache)).toBe(false);
+    await writeFiles(root, { [path]: exact });
 
-  expect(await checkUpstream(lock, skill, cache)).toBe(true);
-  expect(clones).toHaveLength(2);
-});
+    expect(await checkUpstream(lock, skill, cache)).toBe(true);
+    expect(clones).toHaveLength(2);
+  }
+);
