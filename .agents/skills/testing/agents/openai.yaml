@@ -1,0 +1,4 @@
+interface:
+  display_name: "Testing"
+  short_description: "Select and write meaningful tests"
+  default_prompt: "Use $testing to select, write, or review tests and verify this behavior."

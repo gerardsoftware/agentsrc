@@ -7,6 +7,13 @@
       "skillPath": "skills/engineering/git-conventions/SKILL.md",
       "computedHash": "900414f0357906e90f9f8fe4604f5895bb3b04ea3ece0d144bfdc8e633a0ff1a"
     },
+    "testing": {
+      "source": "gerardbalaoro/skills",
+      "commit": "0f0e94ec7200e75697320e1228dac66c2bb96d02",
+      "sourceType": "github",
+      "skillPath": "skills/engineering/testing/SKILL.md",
+      "computedHash": "1014c238816b228730d9d00f513e47d6b398c4adef063014616f94775049f365"
+    },
     "typescript-standards": {
       "source": "gerardbalaoro/skills",
       "sourceType": "github",
@@ -18,12 +25,6 @@
       "sourceType": "github",
       "skillPath": "skills/engineering/writing-documentation/SKILL.md",
       "computedHash": "ce1d1f0a1045369d25ab38fbaa95ada9e7d8b300602884d4a8535adaa949aa75"
-    },
-    "writing-tests": {
-      "source": "gerardbalaoro/skills",
-      "sourceType": "github",
-      "skillPath": "skills/engineering/writing-tests/SKILL.md",
-      "computedHash": "776a8b10769a6d9895a84512656ab274d5660036f27330e9c68747e2aeaf0f18"
     }
   }
 }
