@@ -251,7 +251,7 @@ export async function getCheckoutCommit(dir: string) {
   return result.stdout.trim();
 }
 
-async function git(args: string[], signal?: AbortSignal): Promise<GitResult> {
+async function git(args: Array<string>, signal?: AbortSignal): Promise<GitResult> {
   try {
     const { stdout } = await run("git", [...GitConfig, ...args], {
       env: getGitEnv(),
@@ -403,25 +403,38 @@ async function download(url: string, signal?: AbortSignal) {
   const declared = Number(response.headers.get("content-length"));
 
   if (declared > MaxDownloadBytes) {
+    await response.body?.cancel();
     throw new OperationError(`${url} is larger than ${MaxDownloadBytes} bytes.`);
   }
 
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const chunks: Array<Uint8Array> = [];
+  let size = 0;
 
-  if (bytes.length > MaxDownloadBytes) {
-    throw new OperationError(`${url} is larger than ${MaxDownloadBytes} bytes.`);
+  if (response.body) {
+    const body: ReadableStream<Uint8Array> = response.body;
+
+    // A response can omit Content-Length or expand during decompression.
+    for await (const chunk of body) {
+      size += chunk.length;
+
+      if (size > MaxDownloadBytes) {
+        throw new OperationError(`${url} is larger than ${MaxDownloadBytes} bytes.`);
+      }
+
+      chunks.push(chunk);
+    }
   }
 
-  if (bytes.length === 0) {
+  if (size === 0) {
     throw new OperationError(`${url} is empty.`);
   }
 
-  return bytes;
+  return Buffer.concat(chunks, size);
 }
 
 function isSkillMarkdown(bytes: Buffer) {
   try {
-    return parseFrontmatter(bytes.toString("utf-8")).data !== undefined;
+    return parseFrontmatter(bytes.toString("utf8")).data !== undefined;
   } catch {
     return false;
   }
@@ -434,7 +447,7 @@ interface ArchiveFile {
   mode: number;
 }
 
-function readArchive(bytes: Buffer, url: string): ArchiveFile[] {
+function readArchive(bytes: Buffer, url: string): Array<ArchiveFile> {
   const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
   const isGzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
 
@@ -468,8 +481,8 @@ function isTar(bytes: Buffer) {
 }
 
 /** Reads a POSIX or GNU tar archive. Only files and directories are kept, as skills.sh does. */
-function readTar(bytes: Buffer, url: string): ArchiveFile[] {
-  const files: ArchiveFile[] = [];
+function readTar(bytes: Buffer, url: string): Array<ArchiveFile> {
+  const files: Array<ArchiveFile> = [];
   let offset = 0;
   let longName: string | undefined;
   let entries = 0;
@@ -523,11 +536,11 @@ function readTarText(header: Buffer, start: number, length: number) {
 function readCString(bytes: Buffer) {
   const end = bytes.indexOf(0);
 
-  return bytes.toString("utf-8", 0, end === -1 ? bytes.length : end);
+  return bytes.toString("utf8", 0, end === -1 ? bytes.length : end);
 }
 
 function readPaxPath(body: Buffer) {
-  const records = body.toString("utf-8").split("\n");
+  const records = body.toString("utf8").split("\n");
 
   return records.flatMap((record) => {
     const value = /^\d+ path=(?<value>.*)$/u.exec(record)?.groups?.value;
@@ -554,7 +567,7 @@ const PermissionUnit = 0o1000;
 const DefaultFileMode = 0o644;
 
 /** Reads a zip archive from its central directory. ZIP64 and encrypted archives are refused. */
-function readZip(bytes: Buffer, url: string): ArchiveFile[] {
+function readZip(bytes: Buffer, url: string): Array<ArchiveFile> {
   const end = findZipEnd(bytes);
 
   if (end === -1) {
@@ -563,7 +576,7 @@ function readZip(bytes: Buffer, url: string): ArchiveFile[] {
 
   const count = bytes.readUInt16LE(end + 10);
   let offset = bytes.readUInt32LE(end + 16);
-  const files: ArchiveFile[] = [];
+  const files: Array<ArchiveFile> = [];
   let total = 0;
 
   for (let index = 0; index < count; index += 1) {
@@ -581,7 +594,7 @@ function readZip(bytes: Buffer, url: string): ArchiveFile[] {
     const unixMode = Math.floor(bytes.readUInt32LE(offset + 38) / UnixModeShift);
     const localOffset = bytes.readUInt32LE(offset + 42);
     const rawName = bytes.subarray(offset + 46, offset + 46 + nameLength);
-    const name = rawName.toString(hasBit(flags, ZipUtf8Flag) ? "utf-8" : "latin1");
+    const name = rawName.toString(hasBit(flags, ZipUtf8Flag) ? "utf8" : "latin1");
     offset += 46 + nameLength + extraLength + commentLength;
 
     const safePath = checkArchivePath(name, url);
@@ -678,7 +691,7 @@ function checkArchiveLimits(entries: number, bytes: number, url: string) {
   }
 }
 
-async function writeArchive(files: ArchiveFile[], dir: string) {
+async function writeArchive(files: Array<ArchiveFile>, dir: string) {
   await mkdir(dir, { recursive: true });
 
   const targets = files.map((file) => {

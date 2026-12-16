@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, realpath, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
 /**
@@ -14,13 +14,27 @@ export async function writeFileAtomic(file: string, text: string, options?: { mo
   const existingMode = await readMode(target);
   const mode = existingMode ?? options?.mode;
   const temporary = `${target}.${process.pid}.tmp`;
-  await writeFile(temporary, text, mode === undefined ? undefined : { mode });
+  // Claim the temporary path before taking responsibility for its cleanup.
+  const handle = await open(temporary, "wx", mode);
 
-  if (mode !== undefined && process.platform !== "win32") {
-    await chmod(temporary, mode);
+  try {
+    try {
+      await handle.writeFile(text);
+
+      if (mode !== undefined && process.platform !== "win32") {
+        await handle.chmod(mode);
+      }
+    } finally {
+      await handle.close();
+    }
+
+    await rename(temporary, target);
+  } catch (error) {
+    await unlink(temporary).catch(() => {
+      // Preserve the original write or rename error if cleanup also fails.
+    });
+    throw error;
   }
-
-  await rename(temporary, target);
 }
 
 async function resolveLink(file: string) {
