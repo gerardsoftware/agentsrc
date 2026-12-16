@@ -32,7 +32,8 @@ if (platform !== native) {
   );
 }
 
-const extension = platform.startsWith("windows") ? ".exe" : "";
+const isWindows = platform.startsWith("windows");
+const extension = isWindows ? ".exe" : "";
 const root = path.resolve(import.meta.dirname, "..");
 const output = path.join(root, "release");
 const staging = await mkdtemp(path.join(tmpdir(), "agentsrc-binary-"));
@@ -86,6 +87,7 @@ try {
         ],
       },
       outfile: executable,
+      windows: isWindows ? { icon: path.join(root, "assets", "icon.ico") } : undefined,
       autoloadDotenv: false,
       autoloadBunfig: false,
     },
