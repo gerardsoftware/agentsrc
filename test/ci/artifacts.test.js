@@ -36,8 +36,9 @@ function fixture() {
 
   const commit = { tree: { sha: "tree" }, parents: [{ sha: "base" }, { sha: "head" }] };
 
+  const snapshot = "a".repeat(40);
   const artifacts = [
-    { id: 1, name: `ci-snapshot-${"a".repeat(40)}`, expired: false },
+    { id: 1, name: `ci-snapshot-${snapshot}`, expired: false },
     ...platforms.map((platform, index) => ({
       id: index + 2,
       name: `binary-${platform}`,
@@ -52,13 +53,41 @@ function fixture() {
         listWorkflowRuns: () => ({ data: { workflow_runs: [run] } }),
         listWorkflowRunArtifacts: () => ({ data: { artifacts } }),
       },
-      git: { getCommit: () => ({ data: commit }) },
+      git: {
+        getCommit: ({ commit_sha }) => {
+          expect(commit_sha).toBe(snapshot);
+
+          return { data: commit };
+        },
+      },
     },
   };
 
   const target = { owner: "owner", repo: "repo", sha: "merged", tree: "tree" };
 
   return { github, target, pull, run, commit, artifacts };
+}
+
+async function createCheckout() {
+  const checkout = await createTempDir();
+  execFileSync("git", ["init", "-q"], { cwd: checkout });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "Merged",
+    ],
+    { cwd: checkout }
+  );
+
+  return checkout;
 }
 
 test("reuses successful PR binaries when the tested tree matches a squash merge", async () => {
@@ -80,9 +109,14 @@ test("does not promote artifacts from a fork", async () => {
   expect(await findReusableRun(github, target)).toBeNull();
 });
 
-test("does not reuse an unsuccessful run even if artifacts exist", async () => {
+test.each([
+  ["an unsuccessful conclusion", { conclusion: "failure" }],
+  ["a different event", { event: "push" }],
+  ["a different head commit", { head_sha: "another-head" }],
+  ["a different repository", { head_repository: { full_name: "outsider/repo" } }],
+])("does not promote a workflow run with %s", async (_, changes) => {
   const { github, target, run } = fixture();
-  run.conclusion = "failure";
+  Object.assign(run, changes);
   expect(await findReusableRun(github, target)).toBeNull();
 });
 
@@ -138,31 +172,13 @@ test("restores all six platforms from real artifact ZIPs", async () => {
     await restoreArtifacts(github, target, artifacts.slice(1), directory);
     expect(await readdir(directory)).toHaveLength(12);
     expect(
-      await readFile(path.join(directory, "agentsrc-v0.1.0-windows-arm64.tar.gz"), "utf-8")
+      await readFile(path.join(directory, "agentsrc-v0.1.0-windows-arm64.tar.gz"), "utf8")
     ).toBe("binary for windows-arm64");
 
-    // A repository of its own, so the test runs the same outside a git checkout.
-    const checkout = path.join(source, "checkout");
-    await mkdir(checkout);
-    execFileSync("git", ["init", "-q"], { cwd: checkout });
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "Merged",
-      ],
-      { cwd: checkout }
-    );
+    const checkout = await createCheckout();
     commit.tree.sha = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
       cwd: checkout,
-      encoding: "utf-8",
+      encoding: "utf8",
     }).trim();
     const outputs = new Map();
     const messages = [];
@@ -201,14 +217,19 @@ test("restores all six platforms from real artifact ZIPs", async () => {
   }
 });
 
-test("rejects artifact ZIPs containing paths outside the binary directory", async () => {
+test.each([
+  { problem: "only one valid entry", extra: [] },
+  { problem: "a second entry outside the binary directory", extra: ["../unexpected"] },
+])("rejects an artifact ZIP with $problem", async ({ extra }) => {
   const directory = await createTempDir();
 
   try {
     await writeFile(path.join(directory, "unexpected"), "not a binary");
     const source = path.join(directory, "source");
     await mkdir(source);
-    execFileSync("zip", ["-q", path.join(directory, "artifact.zip"), "../unexpected"], {
+    const name = "agentsrc-v0.1.0-linux-x64.tar.gz";
+    await writeFile(path.join(source, name), "binary");
+    execFileSync("zip", ["-q", path.join(directory, "artifact.zip"), name, ...extra], {
       cwd: source,
     });
     const archive = await readFile(path.join(directory, "artifact.zip"));
@@ -230,6 +251,7 @@ test("a GitHub API failure falls back to full CI", async () => {
   const outputs = new Map();
   const warnings = [];
   await reuseCi({
+    cwd: await createCheckout(),
     github,
     context: {
       eventName: "push",
@@ -244,6 +266,7 @@ test("a GitHub API failure falls back to full CI", async () => {
   });
   expect(outputs.get("reused")).toBe("false");
   expect(warnings[0]).toContain("running full CI");
+  expect(warnings[0]).toContain("GitHub unavailable");
 });
 
 test.each(["pull_request", "workflow_dispatch"])(

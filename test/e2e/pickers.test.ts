@@ -134,6 +134,7 @@ TerminalTest("skills list -i shows a skill's description and can remove it", asy
   );
 
   expect(result.code, result.output).toBe(0);
+  expect(result.output).toContain("Test beta");
   expect(result.output).toContain("Path: .agents/skills/beta");
   // The removal runs back on the normal screen, so its result stays in the scrollback.
   const left = result.raw.lastIndexOf(LeaveAlternateScreen);
@@ -144,36 +145,40 @@ TerminalTest("skills list -i shows a skill's description and can remove it", asy
 
 TerminalTest("an update after editing the manifest uses the edited server", async () => {
   const registry = serveRegistry({ "demo-mcp": { latest: "1.0.0", versions: ["1.0.0"] } });
-  const env = { npm_config_registry: registry.url };
-  const sandbox = await createSandbox();
 
-  await writeFiles(sandbox.project, {
-    ".agents/agents.toml": `agents = ["claude-code"]
+  try {
+    const env = { npm_config_registry: registry.url };
+    const sandbox = await createSandbox();
+
+    await writeFiles(sandbox.project, {
+      ".agents/agents.toml": `agents = ["claude-code"]
 [mcp.demo]
 package = "npm:demo-mcp"
 env = { MODE = "before" }
 `,
-  });
+    });
 
-  await writeFiles(sandbox.home, { "editor.sh": 'sed -i.bak s/before/after/ "$1"\n' });
-  const synced = await sandbox.agents(["sync"], env);
-  expect(synced.code).toBe(0);
+    await writeFiles(sandbox.home, { "editor.sh": 'sed -i.bak s/before/after/ "$1"\n' });
+    const synced = await sandbox.agents(["sync"], env);
+    expect(synced.code).toBe(0);
 
-  const result = await drive(
-    sandbox,
-    ["mcp", "list", "-i"],
-    [
-      ["Filter:", Enter],
-      ["e edit manifest", "e"],
-      ["u update", "u"],
-    ],
-    { env: { ...env, EDITOR: `sh ${path.join(sandbox.home, "editor.sh")}` } }
-  );
+    const result = await drive(
+      sandbox,
+      ["mcp", "list", "-i"],
+      [
+        ["Filter:", Enter],
+        ["e edit manifest", "e"],
+        ["u update", "u"],
+      ],
+      { env: { ...env, EDITOR: `sh ${path.join(sandbox.home, "editor.sh")}` } }
+    );
 
-  await registry.stop();
-  expect(result.code, result.output).toBe(0);
-  const config = JSON.parse(await readFileText(sandbox.project, ".mcp.json"));
-  expect(config.mcpServers.demo.env).toEqual({ MODE: "after" });
+    expect(result.code, result.output).toBe(0);
+    const config = JSON.parse(await readFileText(sandbox.project, ".mcp.json"));
+    expect(config.mcpServers.demo.env).toEqual({ MODE: "after" });
+  } finally {
+    await registry.stop();
+  }
 });
 
 TerminalTest("a narrow terminal can open details and go back to the list", async () => {
@@ -236,8 +241,8 @@ async function createProject() {
 /** Runs the built CLI, or the compiled one when requested, in a terminal. */
 async function drive(
   sandbox: Sandbox,
-  args: string[],
-  answers: readonly Answer[],
+  args: Array<string>,
+  answers: ReadonlyArray<Answer>,
   options: { env?: Record<string, string>; columns?: number } = {}
 ) {
   const result = await driveTerminal({

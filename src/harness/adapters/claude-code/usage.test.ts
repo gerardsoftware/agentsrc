@@ -106,6 +106,13 @@ test("Claude adapter keeps claims bound to the account connected before a login 
   expect(snapshot?.account).toEqual({ name: "person@example.test", id: "account-a" });
   await writeFiles(directory, {
     ".credentials.json": JSON.stringify({ claudeAiOauth: { accessToken: "different-token" } }),
+    ".claude.json": JSON.stringify({
+      oauthAccount: {
+        emailAddress: "other@example.test",
+        accountUuid: "account-b",
+        organizationUuid: "org-b",
+      },
+    }),
   });
   expect(await account?.claimReset?.({ creditId: "grant-a", requestId: "retry-a" })).toEqual({
     outcome: "reset",

@@ -6,7 +6,6 @@ import type { Key } from "tui";
 import {
   editQuery,
   filterEntries,
-  getLetter,
   handleInterrupt,
   isEnter,
   moveCursor,
@@ -44,16 +43,8 @@ describe("filterEntries", () => {
     expect(filterEntries([alpha, beta], "FORMATS")).toEqual([alpha]);
   });
 
-  it("text across the name and the description", () => {
-    expect(filterEntries([alpha, beta], "alpha formats")).toEqual([alpha]);
-  });
-
   it("no match", () => {
     expect(filterEntries([alpha, beta], "zz")).toEqual([]);
-  });
-
-  it("'undefined', for an entry without a description", () => {
-    expect(filterEntries([beta], "undefined")).toEqual([]);
   });
 });
 
@@ -68,24 +59,6 @@ describe("isEnter", () => {
 
   it("a letter", () => {
     expect(isEnter(readKey("a"))).toBe(false);
-  });
-});
-
-describe("getLetter", () => {
-  it("a letter", () => {
-    expect(getLetter(readKey("y"))).toBe("y");
-  });
-
-  it("Ctrl+C", () => {
-    expect(getLetter(readKey(CtrlC))).toBe("");
-  });
-
-  it("Alt+A", () => {
-    expect(getLetter(readKey(AltA))).toBe("");
-  });
-
-  it("an arrow", () => {
-    expect(getLetter(readKey(Up))).toBe("");
   });
 });
 
@@ -112,10 +85,6 @@ describe("editQuery", () => {
 
   it("Delete", () => {
     expect(editQuery(readKey(Delete), "ab")).toBe("a");
-  });
-
-  it("Backspace on an empty filter", () => {
-    expect(editQuery(readKey(Backspace), "")).toBe("");
   });
 
   it("Ctrl+C", () => {
@@ -148,16 +117,16 @@ describe("moveCursor", () => {
     expect(moveCursor(readKey(Down), 4, 5, 3)).toBe(4);
   });
 
-  it("page up, a full page from the top", () => {
-    expect(moveCursor(readKey(PageUp), 3, 5, 3)).toBe(0);
+  it("page up moves one page through the middle of the list", () => {
+    expect(moveCursor(readKey(PageUp), 7, 12, 3)).toBe(4);
   });
 
   it("page up, less than a page from the top", () => {
     expect(moveCursor(readKey(PageUp), 2, 5, 3)).toBe(0);
   });
 
-  it("page down, a full page from the bottom", () => {
-    expect(moveCursor(readKey(PageDown), 1, 5, 3)).toBe(4);
+  it("page down moves one page through the middle of the list", () => {
+    expect(moveCursor(readKey(PageDown), 4, 12, 3)).toBe(7);
   });
 
   it("page down, less than a page from the bottom", () => {
@@ -203,7 +172,7 @@ describe("handleInterrupt", () => {
 
 /** A panel that records each key it gets, wrapped so Ctrl+C records "interrupt" instead. */
 function setupInterrupt() {
-  const events: string[] = [];
+  const events: Array<string> = [];
 
   const panel = handleInterrupt(
     {

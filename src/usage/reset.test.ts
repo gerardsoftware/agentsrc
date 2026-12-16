@@ -36,9 +36,10 @@ test("reset ordering filters spent and expired credits and sorts by expiry", () 
       [
         { ...FullReset, id: "late" },
         { ...FullReset, id: "spent", canClaim: false },
+        { ...FullReset, id: "empty", count: 0 },
         { ...FullReset, id: "expired", expiresAt: "2026-11-16T11:00:00Z" },
         { ...FullReset, id: "early", expiresAt: "2026-11-17T12:00:00Z" },
-        { ...FullReset, id: "never", expiresAt: null },
+        { ...FullReset, id: "never", expiresAt: null, expiry: "never" },
       ],
       Now
     ).map((credit) => credit.id)
@@ -100,8 +101,8 @@ test("a rejected confirmation never submits a claim", async () => {
 });
 
 test("--next --yes submits the first expiring credit without prompting and still warns", async () => {
-  const claims: string[] = [];
-  const warnings: string[] = [];
+  const claims: Array<string> = [];
+  const warnings: Array<string> = [];
 
   const snapshot = {
     ...Example,
@@ -147,6 +148,7 @@ test("--next --yes submits the first expiring credit without prompting and still
 });
 
 test("manual choice lists available resets in expiry order and confirms the chosen credit", async () => {
+  const claims: Array<string> = [];
   const account: UsageAccount = {
     read: () =>
       Promise.resolve({
@@ -156,7 +158,11 @@ test("manual choice lists available resets in expiry order and confirms the chos
           credits: [FullReset, { ...FullReset, id: "early", expiresAt: "2026-11-17T12:00:00Z" }],
         },
       }),
-    claimReset: (claim) => Promise.resolve({ outcome: claim.creditId, success: true }),
+    claimReset: (claim) => {
+      claims.push(claim.creditId);
+
+      return Promise.resolve({ outcome: "reset", success: true });
+    },
   };
 
   let confirmations = 0;
@@ -186,6 +192,7 @@ test("manual choice lists available resets in expiry order and confirms the chos
 
   expect(result?.claim.creditId).toBe("full");
   expect(confirmations).toBe(1);
+  expect(claims).toEqual(["full"]);
 });
 
 test("non-interactive claims without --yes stop before reading usage or spending a reset", async () => {

@@ -2,8 +2,9 @@ import { beforeAll, expect, test } from "bun:test";
 import { lstat, mkdir, realpath, rename, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 
+import type { AgentsLock } from "#lock/agents-lock.ts";
 import { git } from "#test/conformance/source-fixture.ts";
-import { buildCli, createSandbox } from "#test/support/cli.ts";
+import { buildCli, cliInvocation, createSandbox, runInvocation } from "#test/support/cli.ts";
 import type { CliResult, Sandbox } from "#test/support/cli.ts";
 import { stubClaude } from "#test/support/stub.ts";
 import { readFileText, writeFiles } from "#test/support/temp.ts";
@@ -16,9 +17,9 @@ const Shared = 'agents = ["claude-code", "codex"]\n[skills]\nbeta = "../vendor/b
 
 /**
  * A committed checkout whose shared manifest installs `beta`, with `alpha` available as a source.
- * Without `shared`, the checkout has no shared manifest.
+ * Pass null for a checkout without a shared manifest.
  */
-async function createCheckout(shared: string | undefined = Shared) {
+async function createCheckout(shared: string | null = Shared) {
   const sandbox = await createSandbox();
 
   await writeFiles(sandbox.project, {
@@ -27,7 +28,7 @@ async function createCheckout(shared: string | undefined = Shared) {
     "vendor/beta/SKILL.md": Beta,
   });
 
-  if (shared !== undefined) {
+  if (shared !== null) {
     await writeFiles(sandbox.project, { ".agents/agents.toml": shared });
   }
 
@@ -61,67 +62,39 @@ async function ignoreCodex(sandbox: Sandbox) {
   await git(sandbox.project, ["commit", "--quiet", "-m", "Ignore Codex"]);
 }
 
-/** Returns each server change with its harnesses, without the source column. */
-const HarnessIdsByName = new Map([
-  ["Claude Code", "claude-code"],
-  ["Codex", "codex"],
-  ["OpenCode", "opencode"],
-  ["Antigravity", "antigravity"],
-  ["Pi", "pi"],
-  ["oh-my-pi", "oh-my-pi"],
-]);
+/** Read server operations independently of terminal formatting and adapter enumeration order. */
+async function runWithReport(sandbox: Sandbox, args: Array<string>, env = {}) {
+  const result = await sandbox.agents([...args, "--json"], env);
+  const report: {
+    changes: Array<{ kind: string; op: string; name: string; harnesses?: Array<string> }>;
+    errors: Array<string>;
+  } = JSON.parse(result.stdout);
 
-function getSign(verb: string) {
-  if (verb.startsWith("add")) {
-    return "+";
-  }
+  const changes = report.changes
+    .filter((change) => change.kind === "mcp")
+    .map(({ op, name, harnesses }) => ({ op, name, harnesses: harnesses?.toSorted() }));
 
-  return verb.startsWith("remove") ? "-" : "~";
+  return { code: result.code, changes, errors: report.errors };
 }
 
-/** Reads the MCP change boxes on stderr as `<sign> <name> (<harness ids>)` rows. */
-function getServerChanges(result: CliResult) {
-  const rows: string[] = [];
-  let sign: string | undefined;
-  let name: string | undefined;
-
-  for (const line of result.stderr.split("\n")) {
-    const title = /^◇ {2}(?:Would )?(?<verb>\S+) \d+ MCP Servers? ─/u.exec(line)?.groups;
-
-    if (title) {
-      sign = getSign(title.verb?.toLowerCase() ?? "");
-
-      continue;
-    }
-
-    if (line.startsWith("├")) {
-      sign = undefined;
-
-      continue;
-    }
-
-    const headline = /^│ {2}(?:✓ )?(?<name>\S+) +│$/u.exec(line)?.groups;
-
-    if (sign && headline) {
-      ({ name } = headline);
-
-      continue;
-    }
-
-    const agents = /^│ {4}Agents: (?<names>.+?) +│$/u.exec(line)?.groups?.names;
-
-    if (sign && name && agents) {
-      const ids = agents.split(", ").map((agent) => HarnessIdsByName.get(agent) ?? agent);
-      rows.push(`${sign} ${name} (${ids.join(", ")})`);
-      name = undefined;
-    }
-  }
-
-  return rows;
+async function expectHandoff(sandbox: Sandbox, harnesses: Array<string>, env = {}) {
+  const dry = await runWithReport(sandbox, ["sync", "--dry-run"], env);
+  expect(dry.code).toBe(0);
+  expect(dry.changes).toEqual([
+    { op: "remove", name: "db", harnesses },
+    { op: "add", name: "db", harnesses },
+  ]);
+  const synced = await runWithReport(sandbox, ["sync"], env);
+  expect(synced.code).toBe(0);
+  expect(synced.changes).toEqual(dry.changes);
 }
 
 /** Runs the CLI from `src`, so every command must find the project root above it. */
-function runInSubdirectory(sandbox: Sandbox, args: string[], env: Record<string, string> = {}) {
+function runInSubdirectory(
+  sandbox: Sandbox,
+  args: Array<string>,
+  env: Record<string, string> = {}
+) {
   return sandbox.agentsIn(path.join(sandbox.project, "src"), args, env);
 }
 
@@ -176,7 +149,7 @@ test("sync applies both manifests, and list marks the local entries", async () =
 
   const listed = await sandbox.agents(["skills", "list", "--json"]);
 
-  const rows: { local?: boolean; name: string; source: string; status: string }[] = JSON.parse(
+  const rows: Array<{ local?: boolean; name: string; source: string; status: string }> = JSON.parse(
     listed.stdout
   );
 
@@ -376,16 +349,54 @@ test.each([
   ]);
 });
 
+/** Start the contender while Claude holds the first writer's uncommitted config. */
+async function competingAdds(
+  sandbox: Sandbox,
+  env: Record<string, string>,
+  first: { cwd: string; args: Array<string> },
+  second: { cwd: string; args: Array<string> }
+) {
+  const contender = await cliInvocation(sandbox.home, second.cwd, second.args, env);
+  let pending: Promise<CliResult> | undefined;
+  const gate = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      pending ??= runInvocation(contender);
+      return new Response(null, { status: 204 });
+    },
+  });
+
+  try {
+    const result = await sandbox.agentsIn(first.cwd, first.args, {
+      ...env,
+      CLAUDE_STUB_GATE: gate.url.href,
+    });
+    if (!pending) {
+      throw new Error(`Claude never reached the first write. ${result.stderr}`);
+    }
+
+    return [result, await pending] as const;
+  } finally {
+    await gate.stop(true);
+  }
+}
+
 test("concurrent global MCP adds to both manifests preserve both servers", async () => {
   const sandbox = await createSandbox();
   await writeFiles(sandbox.home, { ".agents/agents.toml": 'agents = ["claude-code"]\n' });
-  const cliEnv = { ...(await stubClaude(sandbox)), CLAUDE_STUB_DELAY: "500" };
+  const lock = path.join(sandbox.home, ".agentsrc.write.lock");
+  const cliEnv = { ...(await stubClaude(sandbox)), CLAUDE_STUB_LOCK: lock };
 
-  await Promise.all([
-    expectSuccess(sandbox.agents(["mcp", "add", "-g", "team", "--", "team"], cliEnv)),
-    expectSuccess(sandbox.agents(["mcp", "add", "-g", "-l", "mine", "--", "mine"], cliEnv)),
-  ]);
+  const results = await competingAdds(
+    sandbox,
+    cliEnv,
+    { cwd: sandbox.project, args: ["mcp", "add", "-g", "team", "--", "team"] },
+    { cwd: sandbox.project, args: ["mcp", "add", "-g", "-l", "mine", "--", "mine"] }
+  );
 
+  expect(results.map((result) => result.code)).toEqual([0, 0]);
+  expect(await Bun.file(lock).exists()).toBe(false);
   const claude = JSON.parse(await readFileText(sandbox.home, ".claude.json"));
   expect(Object.keys(claude.mcpServers).toSorted()).toEqual(["mine", "team"]);
   const global = JSON.parse(await readFileText(sandbox.home, ".agents/agents.lock"));
@@ -443,13 +454,11 @@ test("a Claude Code local server uses the CLI's local scope and stays in sync", 
 
   const log = await readFileText(sandbox.home, "argv.jsonl");
 
-  const calls = log
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const calls = Bun.JSONL.parseChunk(log);
+  expect(calls.done).toBe(true);
 
   // The second sync finds the stored server current, so the CLI is called once to add, once to remove.
-  expect(calls).toEqual([
+  expect(calls.values).toEqual([
     ["mcp", "add-json", "--scope", "local", "--", "private-db", '{"command":"db"}'],
     ["mcp", "remove", "--scope", "local", "--", "private-db"],
   ]);
@@ -461,8 +470,8 @@ test("a shared init imports nothing that the local manifest owns", async () => {
   await writeFiles(sandbox.project, { ".gitignore": ".codex/\n" });
   await git(sandbox.project, ["add", ".gitignore"]);
   await git(sandbox.project, ["commit", "--quiet", "-m", "Ignore Codex"]);
-  await sandbox.agents(["skills", "add", "./vendor/alpha", "-l"]);
-  await sandbox.agents(["mcp", "add", "-l", "private-db", "--", "db"]);
+  await expectSuccess(sandbox.agents(["skills", "add", "./vendor/alpha", "-l"]));
+  await expectSuccess(sandbox.agents(["mcp", "add", "-l", "private-db", "--", "db"]));
   await git(sandbox.project, ["rm", "--quiet", ".agents/agents.toml"]);
   await git(sandbox.project, ["commit", "--quiet", "-m", "Start over"]);
   await writeFiles(sandbox.project, {
@@ -470,6 +479,7 @@ test("a shared init imports nothing that the local manifest owns", async () => {
   });
   // A link under another name shows the same private skill.
   await symlink("alpha", path.join(sandbox.project, ".agents/skills/renamed"));
+  expect(await readFileText(sandbox.project, ".agents/skills/renamed/SKILL.md")).toBe(Alpha);
 
   const result = await sandbox.agents(["init", "--skill", "*", "--mcp", "*", "--yes"]);
 
@@ -581,11 +591,13 @@ test("local cleanup never deletes a staged file or a copy behind a linked direct
 });
 
 test("a deleted local manifest is cleaned up from a subdirectory of a checkout without a shared one", async () => {
-  const sandbox = await createCheckout(undefined);
+  const sandbox = await createCheckout(null);
   const added = await sandbox.agents(["skills", "add", "./vendor/alpha", "-l"]);
   expect(added.code).toBe(0);
   await rm(path.join(sandbox.project, ".agents/agents.local.toml"));
 
+  expect(await Bun.file(path.join(sandbox.project, ".agents/agents.toml")).exists()).toBe(false);
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(Alpha);
   const synced = await runInSubdirectory(sandbox, ["sync"]);
 
   expect(synced.code).toBe(0);
@@ -801,7 +813,7 @@ test("a worktree moved with git keeps its private paths, and a pruned one gives 
 });
 
 test("separate projects in one worktree own their Claude Code local servers separately", async () => {
-  const sandbox = await createCheckout(undefined);
+  const sandbox = await createCheckout(null);
   const manifest = 'agents = ["claude-code"]\n';
   await writeFiles(sandbox.project, {
     "one/.agents/agents.toml": manifest,
@@ -813,19 +825,6 @@ test("separate projects in one worktree own their Claude Code local servers sepa
   const one = path.join(sandbox.project, "one");
   const two = path.join(sandbox.project, "two");
   const key = await realpath(sandbox.project);
-
-  /** The servers that Claude Code stores for the worktree, by name. */
-  const readServers = async (): Promise<Record<string, { command: string }>> => {
-    const config = JSON.parse(await readFileText(sandbox.home, ".claude.json"));
-
-    return config.projects[key].mcpServers;
-  };
-
-  const readCommand = async (name: string) => {
-    const servers = await readServers();
-
-    return servers[name]?.command;
-  };
 
   await expectSuccess(sandbox.agentsIn(one, ["mcp", "add", "-l", "db", "--", "first"], cliEnv));
 
@@ -839,21 +838,21 @@ test("separate projects in one worktree own their Claude Code local servers sepa
   expect(taken.stderr).toContain(
     `belongs to the local manifest of the project ${path.join(key, "one")}`
   );
-  expect(await readCommand("db")).toBe("first");
+  expect(await readLocalServers(sandbox)).toEqual({ db: "first" });
 
   // A local manifest that declares the name in the other project cannot take it over either.
   await writeFiles(two, { ".agents/agents.local.toml": '[mcp.db]\ncommand = "second"\n' });
   const synced = await sandbox.agentsIn(two, ["sync", "--force"], cliEnv);
   expect(synced.code).toBe(1);
-  expect(await readCommand("db")).toBe("first");
+  expect(await readLocalServers(sandbox)).toEqual({ db: "first" });
   await rm(path.join(two, ".agents/agents.local.toml"));
   await expectSuccess(sandbox.agentsIn(two, ["sync"], cliEnv));
-  expect(await readCommand("db")).toBe("first");
+  expect(await readLocalServers(sandbox)).toEqual({ db: "first" });
 
   await expectSuccess(sandbox.agentsIn(one, ["mcp", "remove", "-l", "db"], cliEnv));
-  expect(await readServers()).toEqual({});
+  expect(await readLocalServers(sandbox)).toEqual({});
   await expectSuccess(sandbox.agentsIn(two, ["mcp", "add", "-l", "db", "--", "second"], cliEnv));
-  expect(await readCommand("db")).toBe("second");
+  expect(await readLocalServers(sandbox)).toEqual({ db: "second" });
   // Each project has its own shared lock; no local file is offered.
   const publishable = await getPublishable(sandbox);
   expect(publishable.filter((file) => file.includes("local"))).toEqual([]);
@@ -869,13 +868,12 @@ test("a dry run plans a local-to-shared MCP handoff as sync applies it", async (
     ".agents/agents.toml": 'agents = ["codex"]\n[mcp.db]\ncommand = "team"\n',
   });
 
-  const dry = await sandbox.agents(["sync", "--dry-run"]);
-  expect(dry.code).toBe(0);
-  const synced = await sandbox.agents(["sync"]);
-  expect(synced.code).toBe(0);
-
-  expect(getServerChanges(dry)).toEqual(["+ db (codex)", "- db (codex)"]);
-  expect(getServerChanges(synced)).toEqual(getServerChanges(dry));
+  const preview = await sandbox.agents(["sync", "--dry-run"]);
+  expect(preview.code).toBe(0);
+  expect(preview.stderr).toContain("Would Remove 1 MCP Server");
+  expect(preview.stderr).toContain("Would Add 1 MCP Server");
+  expect(preview.stderr).toContain("db");
+  await expectHandoff(sandbox, ["codex"]);
   expect(await readFileText(sandbox.project, ".codex/config.toml")).toContain("team");
   expect(
     Object.keys(JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock")).mcp)
@@ -894,13 +892,7 @@ test("a dry run plans a shared-to-local MCP handoff as sync applies it", async (
     ".agents/agents.toml": 'agents = ["codex"]\n',
   });
 
-  const dry = await sandbox.agents(["sync", "--dry-run"]);
-  expect(dry.code).toBe(0);
-  const synced = await sandbox.agents(["sync"]);
-  expect(synced.code).toBe(0);
-
-  expect(getServerChanges(dry)).toEqual(["+ db (codex)", "- db (codex)"]);
-  expect(getServerChanges(synced)).toEqual(getServerChanges(dry));
+  await expectHandoff(sandbox, ["codex"]);
   expect(JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock")).mcp).toEqual({});
   expect(
     Object.keys(JSON.parse(await readFileText(sandbox.project, ".agents/agents.local.lock")).mcp)
@@ -922,23 +914,17 @@ test("a dry run limited by --agent agrees with sync about an MCP handoff", async
 
   // .mcp.json still holds the shared server, so the shared lock keeps the name and the local layer
   // cannot use it yet. The real run plans first, so it fails before it removes the shared server.
-  const dryLimited = await sandbox.agents(["sync", "--dry-run", "-a", "codex"], cliEnv);
-  expect(getServerChanges(dryLimited)).toEqual(["- db (codex)"]);
+  const dryLimited = await runWithReport(sandbox, ["sync", "--dry-run", "-a", "codex"], cliEnv);
+  expect(dryLimited.changes).toEqual([{ op: "remove", name: "db", harnesses: ["codex"] }]);
   expect(dryLimited.code).toBe(1);
-  expect(dryLimited.stderr).toContain("used by both");
-  const limited = await sandbox.agents(["sync", "-a", "codex"], cliEnv);
+  expect(dryLimited.errors).toEqual([expect.stringContaining("used by both")]);
+  const limited = await runWithReport(sandbox, ["sync", "-a", "codex"], cliEnv);
   expect(limited.code).toBe(1);
-  expect(limited.stderr).toContain("used by both");
-  expect(getServerChanges(limited)).toEqual([]);
+  expect(limited.errors).toEqual([expect.stringContaining("used by both")]);
+  expect(limited.changes).toEqual([]);
   expect(await readFileText(sandbox.project, ".codex/config.toml")).toContain("team");
 
-  const dry = await sandbox.agents(["sync", "--dry-run"], cliEnv);
-  expect(dry.code).toBe(0);
-  const synced = await sandbox.agents(["sync"], cliEnv);
-  expect(synced.code).toBe(0);
-
-  expect(getServerChanges(dry)).toEqual(["+ db (claude-code, codex)", "- db (claude-code, codex)"]);
-  expect(getServerChanges(synced)).toEqual(getServerChanges(dry));
+  await expectHandoff(sandbox, ["claude-code", "codex"], cliEnv);
 });
 
 test("a Claude Code config in another worktree or repository, or behind a link, stops a local server", async () => {
@@ -978,8 +964,8 @@ test("a Claude Code config in another worktree or repository, or behind a link, 
 });
 
 /** A checkout with one project per name, each with a shared manifest for Claude Code. */
-async function createProjects(names: string[]) {
-  const sandbox = await createCheckout(undefined);
+async function createProjects(names: Array<string>) {
+  const sandbox = await createCheckout(null);
 
   await writeFiles(
     sandbox.project,
@@ -1005,44 +991,38 @@ async function readLocalServers(sandbox: Sandbox) {
 
 test("concurrent local adds of one name from two projects leave one owner and one server", async () => {
   const sandbox = await createProjects(["one", "two"]);
-  const cliEnv = { ...(await stubClaude(sandbox)), CLAUDE_STUB_DELAY: "500" };
+  const lock = path.join(sandbox.project, ".git/agentsrc/local.lock");
+  const cliEnv = { ...(await stubClaude(sandbox)), CLAUDE_STUB_LOCK: lock };
   const one = path.join(sandbox.project, "one");
   const two = path.join(sandbox.project, "two");
 
-  // The runs overlap. One waits for the other's lock, then finds the name claimed.
-  const results = await Promise.all([
-    sandbox.agentsIn(one, ["mcp", "add", "-l", "--force", "db", "--", "one"], cliEnv),
-    sandbox.agentsIn(two, ["mcp", "add", "-l", "--force", "db", "--", "two"], cliEnv),
-  ]);
+  const [owner, contender] = await competingAdds(
+    sandbox,
+    cliEnv,
+    { cwd: one, args: ["mcp", "add", "-l", "--force", "db", "--", "one"] },
+    { cwd: two, args: ["mcp", "add", "-l", "--force", "db", "--", "two"] }
+  );
 
-  expect(results.map((result) => result.code).toSorted()).toEqual([0, 1]);
-  const winner = results[0]?.code === 0 ? "one" : "two";
-  const loser = winner === "one" ? two : one;
-  const failed = results.find((result) => result.code === 1);
-  expect(failed?.stderr).toContain(`belongs to the local manifest of the project`);
-  expect(await readLocalServers(sandbox)).toEqual({ db: winner });
+  expect(await Bun.file(lock).exists()).toBe(false);
+  expect(owner.code).toBe(0);
+  expect(contender.code).toBe(1);
+  expect(contender.stderr).toContain("belongs to the local manifest of the project");
+  expect(await readLocalServers(sandbox)).toEqual({ db: "one" });
 
   // The losing run wrote no server and no manifest entry.
   const log = await readFileText(sandbox.home, "argv.jsonl");
   const calls = log.trim().split("\n");
   expect(calls.filter((call) => call.includes("add-json"))).toHaveLength(1);
-  await expect(lstat(path.join(loser, ".agents/agents.local.toml"))).rejects.toThrow();
+  await expect(lstat(path.join(two, ".agents/agents.local.toml"))).rejects.toThrow();
   const publishable = await getPublishable(sandbox);
   expect(publishable.filter((file) => file.includes("local"))).toEqual([]);
 
   // Once the winner gives the name up, the other project can retry.
-  await expectSuccess(
-    sandbox.agentsIn(winner === "one" ? one : two, ["mcp", "remove", "-l", "db"], cliEnv)
-  );
+  await expectSuccess(sandbox.agentsIn(one, ["mcp", "remove", "-l", "db"], cliEnv));
 
-  await expectSuccess(
-    sandbox.agentsIn(loser, ["mcp", "add", "-l", "db", "--", path.basename(loser)], {
-      ...cliEnv,
-      CLAUDE_STUB_DELAY: "0",
-    })
-  );
+  await expectSuccess(sandbox.agentsIn(two, ["mcp", "add", "-l", "db", "--", "two"], cliEnv));
 
-  expect(await readLocalServers(sandbox)).toEqual({ db: path.basename(loser) });
+  expect(await readLocalServers(sandbox)).toEqual({ db: "two" });
 });
 
 test("concurrent local adds from several projects keep every local file out of Git", async () => {
@@ -1095,10 +1075,10 @@ test("a shared-to-local MCP handoff into a config that Git publishes fails befor
 
   for (const args of [["sync"], ["mcp", "install"]]) {
     // oxlint-disable-next-line no-await-in-loop
-    const run = await sandbox.agents(args);
+    const run = await runWithReport(sandbox, args);
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("Git does not ignore");
-    expect(getServerChanges(run)).toEqual([]);
+    expect(run.errors).toEqual([expect.stringContaining("Git does not ignore")]);
+    expect(run.changes).toEqual([]);
     // oxlint-disable-next-line no-await-in-loop
     expect(await readFileText(sandbox.project, ".codex/config.toml")).toBe(before);
     // oxlint-disable-next-line no-await-in-loop
@@ -1133,11 +1113,15 @@ test("a handoff whose local lock a .gitignore rule publishes fails before any ch
 
   for (const args of [["sync", "--dry-run"], ["sync"], ["mcp", "install"]]) {
     // oxlint-disable-next-line no-await-in-loop
-    const run = await sandbox.agents(args);
+    const run = await runWithReport(sandbox, args);
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("Git does not ignore .agents/agents.local.lock");
+    expect(run.errors).toEqual([
+      expect.stringContaining("Git does not ignore .agents/agents.local.lock"),
+    ]);
     // A dry run reports the shared step's plan before the local step fails; a real run applies none.
-    expect(getServerChanges(run)).toEqual(args.includes("--dry-run") ? ["- db (codex)"] : []);
+    expect(run.changes).toEqual(
+      args.includes("--dry-run") ? [{ op: "remove", name: "db", harnesses: ["codex"] }] : []
+    );
     // oxlint-disable-next-line no-await-in-loop
     expect(await readFileText(sandbox.project, ".codex/config.toml")).toBe(before);
     // oxlint-disable-next-line no-await-in-loop
@@ -1189,10 +1173,12 @@ test("a handoff to a local Claude Code server without the claude command fails b
 
   for (const args of [["sync", "--dry-run"], ["sync"], ["mcp", "install"]]) {
     // oxlint-disable-next-line no-await-in-loop
-    const run = await sandbox.agents(args, noClaude);
+    const run = await runWithReport(sandbox, args, noClaude);
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("The `claude` command is not on PATH");
-    expect(getServerChanges(run)).toEqual(args.includes("--dry-run") ? ["- db (claude-code)"] : []);
+    expect(run.errors).toEqual([expect.stringContaining("The `claude` command is not on PATH")]);
+    expect(run.changes).toEqual(
+      args.includes("--dry-run") ? [{ op: "remove", name: "db", harnesses: ["claude-code"] }] : []
+    );
     // oxlint-disable-next-line no-await-in-loop
     expect(await readFileText(sandbox.project, ".mcp.json")).toBe(before);
   }
@@ -1251,7 +1237,9 @@ test("concurrent local adds of distinct names in one project keep every entry", 
     expect(manifest).toContain(name);
   }
 
-  const lock = JSON.parse(await readFileText(sandbox.project, ".agents/agents.local.lock"));
+  const lock: AgentsLock = JSON.parse(
+    await readFileText(sandbox.project, ".agents/agents.local.lock")
+  );
   expect(Object.keys(lock.mcp).toSorted()).toEqual(["db-one", "db-two"]);
   expect(lock.skills.toSorted()).toEqual(["alpha", "beta"]);
   const config = await readFileText(sandbox.project, ".codex/config.toml");

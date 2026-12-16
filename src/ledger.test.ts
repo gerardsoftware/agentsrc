@@ -1,25 +1,27 @@
-import { describe, expect, it } from "bun:test";
+import { expect, test } from "bun:test";
 
-import { toTitleCase } from "#ledger.ts";
+import { describeChangeLine, displaySource } from "#ledger.ts";
 
-describe("toTitleCase", () => {
-  it("a lowercase phrase", () => {
-    expect(toTitleCase("would remove 1 skill")).toBe("Would Remove 1 Skill");
+test("displayed sources redact URL credentials, query values and fragments", () => {
+  const source = displaySource("https://user:secret@example.test/repo?token=private#sensitive");
+
+  expect(source).toStartWith("https://example.test/repo");
+  expect(source).not.toContain("user");
+  expect(source).not.toContain("secret");
+  expect(source).not.toContain("private");
+  expect(source).not.toContain("sensitive");
+});
+
+test("a supplied name cannot inject terminal commands or extra change lines", () => {
+  const line = describeChangeLine({
+    kind: "skill",
+    action: "add",
+    name: "alpha\u001B[2J\r\nfake result",
   });
 
-  it("an acronym", () => {
-    expect(toTitleCase("removed 2 MCP servers")).toBe("Removed 2 MCP Servers");
-  });
-
-  it("a hyphenated word", () => {
-    expect(toTitleCase("built-in agents")).toBe("Built-in Agents");
-  });
-
-  it("an accented letter", () => {
-    expect(toTitleCase("élan")).toBe("Élan");
-  });
-
-  it("an empty string", () => {
-    expect(toTitleCase("")).toBe("");
-  });
+  expect(line).toContain("alpha");
+  expect(line).toContain("fake result");
+  expect(line).not.toContain("\u001B");
+  expect(line).not.toContain("\r");
+  expect(line).not.toContain("\n");
 });

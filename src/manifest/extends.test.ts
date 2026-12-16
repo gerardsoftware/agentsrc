@@ -118,7 +118,9 @@ test("a cycle is an error that shows the chain", async () => {
     "agents.toml": `extends = ["./a.toml"]\n`,
   };
 
-  await expect(resolve(files)).rejects.toThrow("forms a cycle");
+  await expect(resolve(files)).rejects.toThrow(
+    /forms a cycle: .*agents\.toml -> .*a\.toml -> .*agents\.toml/u
+  );
 });
 
 test("a missing extended manifest is an error, but a missing own manifest is empty", async () => {
@@ -138,11 +140,13 @@ test("a remote manifest is hashed, and its relative extends resolve against its 
   });
 
   expect(Object.keys(manifest.skills).toSorted()).toEqual(["base", "team"]);
-  expect(Object.keys(remoteHashes).toSorted()).toEqual([
-    `${origin}/team/agents.toml`,
-    `${origin}/team/base.toml`,
-  ]);
-  expect(remoteHashes[`${origin}/team/agents.toml`]).toMatch(/^[0-9a-f]{64}$/u);
+  // Hash the original response bytes, including the final newline.
+  expect(remoteHashes).toEqual({
+    [`${origin}/team/agents.toml`]:
+      "083eac2969d53a7956c3154ff6348ed5807101814ffd7a229e2d5bd8a6ce2959",
+    [`${origin}/team/base.toml`]:
+      "7478413f1f0b307a7c260d14b8d582c6987be673a9e6b772c4962045ebd9a622",
+  });
 });
 
 test("a remote manifest cannot use a local skill path or extend a local path", async () => {

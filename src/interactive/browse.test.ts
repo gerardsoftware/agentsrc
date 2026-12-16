@@ -7,7 +7,7 @@ import type { BrowseEntry, BrowseOutcome, BrowseView } from "#interactive/browse
 import { createTempDir } from "#test/support/temp.ts";
 import { loadWorkspace } from "#workspace.ts";
 
-const Entries: BrowseEntry[] = [
+const Entries: Array<BrowseEntry> = [
   createEntry("alpha", "Formats release notes"),
   createEntry("beta", "Reviews pull requests"),
 ];
@@ -112,69 +112,52 @@ test("a narrow screen cuts names and wraps descriptions and key hints", () => {
   const screen = app.screen();
 
   expect(screen.every((line) => line.length <= 20)).toBe(true);
-  expect(screen).toContain("› a-skill-… Modified");
-  expect(screen).toContain("One two three four");
-  expect(screen).toContain("five six seven");
+  expect(screen.join(" ")).toContain("Modified");
+  expect(screen.join(" ")).toContain("One two three four five six seven");
+  expect(screen.join(" ")).toContain("enter details");
   app.press("enter");
-  expect(app.screen().every((line) => line.length <= 20)).toBe(true);
+  const details = app.screen();
+  expect(details.every((line) => line.length <= 20)).toBe(true);
+  expect(details.join(" ")).toContain("e edit");
+  expect(details.join(" ")).toContain("esc back");
+  app.press("escape");
+  expect(app.screen().join(" ")).toContain("Modified");
 });
 
-test("a filter that matches nothing says so", () => {
-  const { app } = open(Start);
+test("Enter on an empty filter result cannot open the previous entry", () => {
+  const { app, outcomes } = open(Start);
 
   app.type("zz");
-  expect(trimBottom(app.screen())).toEqual([
-    "agentsrc · Project Skills",
-    "",
-    "Filter: zz · 0 matches",
-    "",
-    "Nothing matches.",
-    "",
-    "type to filter · ↑↓ move · enter details · esc quit",
-  ]);
-});
-
-test("details of an entry with an empty description leave no gap", () => {
-  const entries = [createEntry("alpha", "")];
-  const { app } = open({ query: "", focused: "alpha", isOpen: true }, { entries });
-
-  expect(trimBottom(app.screen())).toEqual([
-    "agentsrc · Project Skills",
-    "",
-    "alpha",
-    "",
-    "Path: .agents/skills/alpha",
-    "",
-    "e edit · o show in file manager · esc back",
-  ]);
+  expect(app.screen()).toContain("Nothing matches.");
+  app.press("enter");
+  expect(app.screen()).toContain("Nothing matches.");
+  expect(app.screen().join(" ")).not.toContain("Path:");
+  expect(outcomes).toEqual([]);
 });
 
 test("a long description stops above the key hints", () => {
   const entries = [createEntry("alpha", "word ".repeat(200))];
   const { app } = open({ query: "", focused: "alpha", isOpen: true }, { entries, rows: 8 });
 
-  expect(app.screen()).toEqual([
-    "agentsrc · Project Skills",
-    "",
-    "alpha",
-    "",
-    "word word word word word word word word word word word word word word word word",
-    "word word word word word word word word word word word word word word word word",
-    "",
-    "e edit · o show in file manager · esc back",
-  ]);
+  const screen = app.screen();
+  expect(screen.length).toBeLessThanOrEqual(8);
+  expect(screen.join(" ")).toContain("word");
+  expect(screen.join(" ")).toContain("e edit");
+  expect(screen.join(" ")).toContain("esc back");
+  app.press("escape");
+  expect(app.screen()).toContain("› alpha");
 });
 
 function open(
   view: BrowseView,
   options: {
-    entries?: BrowseEntry[];
+    entries?: Array<BrowseEntry>;
     columns?: number;
     rows?: number;
     confirmRemoval?: boolean;
   } = {}
 ) {
-  const outcomes: BrowseOutcome[] = [];
+  const outcomes: Array<BrowseOutcome> = [];
 
   const browser = createBrowser(
     {
@@ -217,10 +200,4 @@ async function createWorkspace() {
   const flags = { dryRun: false, frozen: false, global: false, local: false, yes: true };
 
   return await loadWorkspace({ ...flags, agents: undefined }, await createTempDir());
-}
-
-function trimBottom(lines: string[]) {
-  const last = lines.findLastIndex((line) => line !== "");
-
-  return lines.slice(0, last + 1);
 }

@@ -483,12 +483,15 @@ test("importing Codex literals keeps literal interpolation distinct from referen
   const result = await sandbox.agents(["init", "--mcp", "*"]);
   expect(result.code).toBe(0);
   const text = await readFileText(sandbox.project, ".agents/agents.toml");
-  expect(text).toContain("$${LITERAL}");
+  expect(parseToml(text, "manifest").mcp).toMatchObject({
+    db: { args: ["$${LITERAL}"], env: { LITERAL: "$${LITERAL}" } },
+  });
   const sync = await sandbox.agents(["sync", "--force"]);
   expect(sync.code).toBe(0);
-  expect(await readFileText(sandbox.project, ".codex/config.toml")).toContain(
-    'args = ["${LITERAL}"]'
-  );
+  const config = await readFileText(sandbox.project, ".codex/config.toml");
+  expect(parseToml(config, "Codex").mcp_servers).toEqual({
+    db: { command: "db", args: ["${LITERAL}"], env: { LITERAL: "${LITERAL}" } },
+  });
 });
 
 test.each([

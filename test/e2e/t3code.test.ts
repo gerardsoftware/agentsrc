@@ -439,14 +439,6 @@ args = ["docs.js"]
   expect(unfiltered.code).toBe(0);
   expect(await readFileText(sandbox.home, ".codex/config.toml")).toContain("manual-codex.py");
 
-  // Even without manifest `agents`, an unfiltered global install keeps an opted-in T3 server.
-  await writeFiles(sandbox.home, {
-    ".agents/agents.toml": `[mcp.docs]
-command = "node"
-args = ["docs-v2.js"]
-`,
-  });
-
   // Install into T3 with no `agents` and no Codex conflict by using a second server name.
   await writeFiles(sandbox.home, {
     ".agents/agents.toml": `[mcp.t3only]
@@ -475,11 +467,10 @@ args = ["v2.js"]
   });
 });
 
-test("stale T3 ownership claims are released on remove, project remove preserves manifest, and flat snippet adoption preserves oauth", async () => {
+test("removing a deleted T3 server releases ownership for future manual registrations", async () => {
   const sandbox = await createSandbox();
   const t3Home = path.join(sandbox.home, ".t3");
 
-  // 1. Install `docs` into T3, delete it manually in T3, then `arc mcp remove docs -g`.
   await writeFiles(sandbox.home, {
     ".agents/agents.toml": `agents = ["t3code"]
 
@@ -519,8 +510,10 @@ args = ["docs.js"]
     enabled: true,
     transport: { args: ["manual-later.py"], command: "python3", env: [], type: "stdio" },
   });
+});
 
-  // 2. Project-scope `arc mcp remove docs -a t3code` fails before editing `.agents/agents.toml`.
+test("project-scope T3 removal fails before editing the manifest", async () => {
+  const sandbox = await createSandbox();
   const projectManifest = `[mcp.docs]\ncommand = "node"\nargs = ["docs.js"]\n`;
   await writeFiles(sandbox.project, { ".agents/agents.toml": projectManifest });
 
@@ -528,8 +521,12 @@ args = ["docs.js"]
   expect(projectRemove.code).toBe(1);
   expect(projectRemove.stderr).toContain("global scope (-g)");
   expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(projectManifest);
+});
 
-  // 3. Adopting a disabled flat HTTP snippet with oauth via --force preserves enabled and oauth.
+test("adopting a disabled flat T3 snippet preserves its OAuth credentials and enabled state", async () => {
+  const sandbox = await createSandbox();
+  const t3Home = path.join(sandbox.home, ".t3");
+
   await writeFiles(t3Home, {
     "userdata/settings.json": `${JSON.stringify({
       mcpServers: {
@@ -570,12 +567,12 @@ headers = { X-Team = "new" }
   });
 });
 
-test("ownership store write failure rolls back settings.json", async () => {
+test("an inaccessible ownership store stops installation without changing T3 settings", async () => {
   const sandbox = await createSandbox();
   const t3Home = path.join(sandbox.home, ".t3");
   const blockedState = path.join(sandbox.home, "blocked-state");
 
-  // Create a regular file where XDG_STATE_HOME expects a directory so writing ownership fails.
+  // The initial lookup cannot read an ownership file beneath a regular file.
   await writeFiles(sandbox.home, {
     "blocked-state": "not-a-dir",
     ".agents/agents.toml": `[mcp.docs]
@@ -592,5 +589,6 @@ args = ["docs.js"]
   });
 
   expect(failed.code).toBe(1);
+  expect(failed.stderr).toContain("blocked-state");
   expect(await readFileText(t3Home, "userdata/settings.json")).toBe(initialSettings);
 });

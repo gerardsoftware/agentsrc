@@ -2,10 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import type { ServerRow } from "#mcp/plan.ts";
 import { buildCli, createSandbox } from "#test/support/cli.ts";
 import { serveRegistry } from "#test/support/registry.ts";
 import { stub, stubOpenCode } from "#test/support/stub.ts";
-import { createTempDir, readFileText, writeFiles } from "#test/support/temp.ts";
+import { createTempDir, readFileText, snapshotFiles, writeFiles } from "#test/support/temp.ts";
+import { parseToml } from "#util/toml-edit.ts";
 
 const registry = serveRegistry({
   "@upstash/context7-mcp": { latest: "2.0.0", versions: ["1.0.0", "1.2.0", "2.0.0"] },
@@ -114,7 +116,9 @@ test("the lock pins the package version and holds no harness data", async () => 
     version: "1.2.0",
   });
   expect(Object.keys(lock.mcp)).toEqual(["context7", "linear", "local-db"]);
-  expect(Object.keys(lock.mcp.linear)).toEqual(["hash"]);
+  for (const name of ["linear", "local-db"]) {
+    expect(lock.mcp[name]).toEqual({ hash: expect.stringMatching(/^[0-9a-f]{64}$/u) });
+  }
 });
 
 test("a second install changes nothing, and keeps the pinned version when a newer one appears", async () => {
@@ -126,26 +130,31 @@ test("a second install changes nothing, and keeps the pinned version when a newe
     "@upstash/context7-mcp": { latest: "1.9.0", versions: ["1.2.0", "1.9.0"] },
   });
 
-  const result = await sandbox.agents(["mcp", "install"], {
-    ...env,
-    npm_config_registry: moving.url,
-  });
+  try {
+    const updatedEnv = { ...env, npm_config_registry: moving.url };
+    const result = await sandbox.agents(["mcp", "install"], updatedEnv);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain("3 MCP servers are up to date");
+    expect(await readFileText(sandbox.project, ".mcp.json")).toBe(before);
+    expect(
+      JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock")).mcp.context7.version
+    ).toBe("1.2.0");
 
-  expect(result.stderr).toContain("3 MCP servers are up to date");
-  expect(await readFileText(sandbox.project, ".mcp.json")).toBe(before);
-
-  const updated = await sandbox.agents(["mcp", "update"], {
-    ...env,
-    npm_config_registry: moving.url,
-  });
-
-  await moving.stop();
-  expect(updated.stderr).toMatch(
-    /Updated 1 MCP Server[^]*✓ context7 +│\n│ {4}Agents: Claude Code, Codex, OpenCode +│\n│ {4}Version: 1\.2\.0 → 1\.9\.0 +│/u
-  );
-  expect(updated.code).toBe(0);
-  expect(await readFileText(sandbox.project, ".mcp.json")).toContain("@upstash/context7-mcp@1.9.0");
-  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(Manifest);
+    const updated = await sandbox.agents(["mcp", "update"], updatedEnv);
+    expect(updated.code).toBe(0);
+    expect(updated.stderr).toContain("Updated 1 MCP Server");
+    expect(updated.stderr).toContain("Agents: Claude Code, Codex, OpenCode");
+    expect(updated.stderr).toContain("Version: 1.2.0 → 1.9.0");
+    expect(await readFileText(sandbox.project, ".mcp.json")).toContain(
+      "@upstash/context7-mcp@1.9.0"
+    );
+    expect(
+      JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock")).mcp.context7.version
+    ).toBe("1.9.0");
+    expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(Manifest);
+  } finally {
+    await moving.stop();
+  }
 });
 
 test("a hand-edited server is reported, fails a frozen run, and is restored by install", async () => {
@@ -155,9 +164,9 @@ test("a hand-edited server is reported, fails a frozen run, and is restored by i
   await writeFiles(sandbox.project, { ".mcp.json": original.replace('"node"', '"deno"') });
 
   const listed = await sandbox.agents(["mcp", "list", "--json"], env);
-  const rows = JSON.parse(listed.stdout);
-  expect(rows.find((row: { name: string }) => row.name === "local-db").status).toBe("modified");
-  expect(rows.find((row: { name: string }) => row.name === "linear").status).toBe("ok");
+  const rows: Array<ServerRow> = JSON.parse(listed.stdout);
+  expect(rows.find((row) => row.name === "local-db")?.status).toBe("modified");
+  expect(rows.find((row) => row.name === "linear")?.status).toBe("ok");
 
   const frozen = await sandbox.agents(["sync", "--frozen-lockfile"], env);
   expect(frozen.code).toBe(1);
@@ -171,9 +180,11 @@ test("a hand-edited server is reported, fails a frozen run, and is restored by i
 test("CI makes install frozen by default, and --no-frozen-lockfile turns that off", async () => {
   const sandbox = await createProject();
 
+  const before = await snapshotFiles(sandbox.project);
   const frozen = await sandbox.agents(["mcp", "install"], { ...env, CI: "true" });
   expect(frozen.code).toBe(1);
   expect(frozen.stderr).toContain("frozen");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
 
   const normal = await sandbox.agents(["mcp", "install", "--no-frozen-lockfile"], {
     ...env,
@@ -181,6 +192,9 @@ test("CI makes install frozen by default, and --no-frozen-lockfile turns that of
   });
 
   expect(normal.code).toBe(0);
+  expect(
+    JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers.context7.args
+  ).toEqual(["-y", "@upstash/context7-mcp@1.2.0"]);
 });
 
 test("a harness that leaves `agents` loses its managed servers, and other servers stay", async () => {
@@ -210,11 +224,12 @@ test("a server that one harness cannot express stops the command before any file
     `agents = ["claude-code", "codex"]\n\n[mcp.events]\nurl = "https://x.test/sse"\ntransport = "sse"\n`
   );
 
+  const before = await snapshotFiles(sandbox.project);
   const result = await sandbox.agents(["mcp", "install"], env);
 
-  await expect(result.code).toBe(1);
+  expect(result.code).toBe(1);
   expect(result.stderr).toContain("codex cannot express the MCP server events");
-  await expect(readFileText(sandbox.project, ".mcp.json")).rejects.toThrow("ENOENT");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
 });
 
 test("a server that the user wrote under the same name is not replaced without --force", async () => {
@@ -286,7 +301,7 @@ test("with no `agents` and no harness on the machine, nothing is installed and a
 
   const result = await sandbox.agents(["mcp", "install"], env);
 
-  await expect(result.code).toBe(0);
+  expect(result.code).toBe(0);
   expect(result.stderr).toContain("none was detected");
   await expect(readFileText(sandbox.project, ".mcp.json")).rejects.toThrow("ENOENT");
 });
@@ -297,7 +312,7 @@ test("a detected harness is the target when `agents` is unset", async () => {
 
   await sandbox.agents(["mcp", "install"], env);
 
-  await expect(JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers.db).toEqual({
+  expect(JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers.db).toEqual({
     command: "node",
   });
   await expect(readFileText(sandbox.project, ".codex/config.toml")).rejects.toThrow("ENOENT");
@@ -306,13 +321,13 @@ test("a detected harness is the target when `agents` is unset", async () => {
 test("--dry-run prints the plan and writes nothing", async () => {
   const sandbox = await createProject();
 
+  const before = await snapshotFiles(sandbox.project);
   const result = await sandbox.agents(["mcp", "install", "--dry-run"], env);
 
-  await expect(result.code).toBe(0);
+  expect(result.code).toBe(0);
   expect(result.stderr).toContain("Would Add 3 MCP Servers");
   expect(result.stderr).toMatch(/│ {2}linear +│\n│ {4}Agents: Claude Code, Codex, OpenCode +│/u);
-  await expect(readFileText(sandbox.project, ".mcp.json")).rejects.toThrow("ENOENT");
-  await expect(readFileText(sandbox.project, ".agents/agents.lock")).rejects.toThrow("ENOENT");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
 });
 
 test("a JSON dry run groups writes by server and exposes target paths without writing files", async () => {
@@ -320,6 +335,7 @@ test("a JSON dry run groups writes by server and exposes target paths without wr
     'agents = ["codex", "claude-code"]\n[mcp.team]\ncommand = "team"\n'
   );
 
+  const before = await snapshotFiles(sandbox.project);
   const result = await sandbox.agents(["sync", "--dry-run", "--json"], env);
   const report = JSON.parse(result.stdout);
 
@@ -345,8 +361,7 @@ test("a JSON dry run groups writes by server and exposes target paths without wr
     warnings: [],
     errors: [],
   });
-  await expect(readFileText(sandbox.project, ".agents/agents.lock")).rejects.toThrow("ENOENT");
-  await expect(readFileText(sandbox.project, ".mcp.json")).rejects.toThrow("ENOENT");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
 });
 
 test.each([
@@ -412,12 +427,12 @@ command = "db"
   const original = await readFileText(sandbox.project, ".mcp.json");
   const listed = await sandbox.agents(["mcp", "list", "--json"]);
   expect(listed.code).toBe(0);
-  const rows = JSON.parse(listed.stdout);
-  expect(rows.find((row: { name: string }) => row.name === "supported").status).toBe("missing");
-  expect(rows.find((row: { name: string }) => row.name === "foreign").status).toBe("untracked");
-  const unsupported = rows.find((row: { name: string }) => row.name === "incompatible");
-  expect(unsupported.status).toBe("unsupported");
-  expect(unsupported.issues).toEqual([
+  const rows: Array<ServerRow> = JSON.parse(listed.stdout);
+  expect(rows.find((row) => row.name === "supported")?.status).toBe("missing");
+  expect(rows.find((row) => row.name === "foreign")?.status).toBe("untracked");
+  const unsupported = rows.find((row) => row.name === "incompatible");
+  expect(unsupported?.status).toBe("unsupported");
+  expect(unsupported?.issues).toEqual([
     { harness: "codex", message: expect.stringContaining("cannot express") },
   ]);
   const human = await sandbox.agents(["mcp", "list"]);
@@ -484,7 +499,7 @@ test("Claude global writes delimit names and verify the CLI actually stored the 
   const cliEnv = await stub(
     sandbox,
     "claude",
-    'require("node:fs").appendFileSync(process.env.HOME + "/argv.jsonl", JSON.stringify(process.argv.slice(2)) + "\\n");'
+    String.raw`require("node:fs").appendFileSync(process.env.HOME + "/argv.jsonl", JSON.stringify(process.argv.slice(2)) + "\n");`
   );
 
   await writeFiles(sandbox.home, {
@@ -527,6 +542,8 @@ test("Claude validates names per adapter while Codex keeps dotted names", async 
   const sandbox = await createProject('agents = ["codex"]\n[mcp."db.main"]\ncommand = "db"\n');
   const codex = await sandbox.agents(["mcp", "install"]);
   expect(codex.code).toBe(0);
+  const config = await readFileText(sandbox.project, ".codex/config.toml");
+  expect(parseToml(config, "Codex").mcp_servers).toEqual({ "db.main": { command: "db" } });
   await writeFiles(sandbox.project, {
     ".agents/agents.toml": 'agents = ["claude-code"]\n[mcp."db.main"]\ncommand = "db"\n',
   });
@@ -619,21 +636,48 @@ test("install keeps the executable after -- when --name supplies the server name
 test.each(["linear", "context7"])(
   "updating %s leaves unrelated pending additions and removals for install",
   async (name) => {
-    const sandbox = await createProject(Manifest);
-    const installed = await sandbox.agents(["mcp", "install"], env);
-    expect(installed.code).toBe(0);
-    const before = await readFileText(sandbox.project, ".mcp.json");
-    const lock = await readFileText(sandbox.project, ".agents/agents.lock");
-
-    await writeFiles(sandbox.project, {
-      ".agents/agents.toml": Manifest.replace("[mcp.local-db]", "[mcp.new-db]"),
+    const manifest = Manifest + '\n[mcp.tools]\npackage = "npm:@example/tools"\n';
+    const sandbox = await createProject(manifest);
+    const packages = serveRegistry({
+      "@upstash/context7-mcp": { latest: "1.2.0", versions: ["1.2.0"] },
+      "@example/tools": { latest: "2.0.0", versions: ["2.0.0"] },
     });
+    const registryEnv = { ...env, npm_config_registry: packages.url };
 
-    const result = await sandbox.agents(["mcp", "update", name, "--json"], env);
-    expect(result.code).toBe(0);
-    expect(JSON.parse(result.stdout).changes).toEqual([]);
-    expect(await readFileText(sandbox.project, ".mcp.json")).toBe(before);
-    expect(await readFileText(sandbox.project, ".agents/agents.lock")).toBe(lock);
+    try {
+      const installed = await sandbox.agents(["mcp", "install"], registryEnv);
+      expect(installed.code).toBe(0);
+      const before = JSON.parse(await readFileText(sandbox.project, ".mcp.json"));
+      const lock = JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock"));
+      expect(lock.mcp.context7.version).toBe("1.2.0");
+      expect(lock.mcp.tools.version).toBe("2.0.0");
+
+      packages.packages["@upstash/context7-mcp"] = {
+        latest: "1.9.0",
+        versions: ["1.2.0", "1.9.0"],
+      };
+      packages.packages["@example/tools"] = { latest: "2.1.0", versions: ["2.0.0", "2.1.0"] };
+      await writeFiles(sandbox.project, {
+        ".agents/agents.toml": manifest.replace("[mcp.local-db]", "[mcp.new-db]"),
+      });
+
+      const result = await sandbox.agents(["mcp", "update", name, "--json"], registryEnv);
+      expect(result.code).toBe(0);
+      const changes = JSON.parse(result.stdout).changes;
+      if (name === "context7") {
+        expect(changes).toMatchObject([
+          { op: "update", name: "context7", from: "1.2.0", to: "1.9.0" },
+        ]);
+        before.mcpServers.context7.args = ["-y", "@upstash/context7-mcp@1.9.0"];
+        lock.mcp.context7.version = "1.9.0";
+      } else {
+        expect(changes).toEqual([]);
+      }
+      expect(JSON.parse(await readFileText(sandbox.project, ".mcp.json"))).toEqual(before);
+      expect(JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock"))).toEqual(lock);
+    } finally {
+      await packages.stop();
+    }
   }
 );
 

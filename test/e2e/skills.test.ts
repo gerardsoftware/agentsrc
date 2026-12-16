@@ -78,9 +78,7 @@ beta = { source = "${source}", ref = "${pin}", path = "beta" }
   expect(JSON.parse(unchanged.stdout).changes).toEqual([]);
   expect(await readFileText(sandbox.project, manifest)).toBe(original);
   const preview = await sandbox.agents(["skills", "update", "--dry-run", "--json"]);
-  expect(JSON.parse(preview.stdout).changes.map((item: { name: string }) => item.name)).toEqual([
-    "alpha",
-  ]);
+  expect(JSON.parse(preview.stdout).changes).toEqual([expect.objectContaining({ name: "alpha" })]);
   expect(await readFileText(sandbox.project, manifest)).toBe(original);
   // A hook runs with its own Git directory, unrelated to the skill repository.
   await git(sandbox.project, ["init", "--quiet"]);
@@ -190,16 +188,34 @@ test("a current sync preserves both lockfiles and still reports outdated skills"
 
 test("--no-update skips upstream checks but repairs missing agent links outside CI", async () => {
   const sandbox = await createProject();
-  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
-  expect(added.code).toBe(0);
-  await writeFiles(sandbox.project, { "vendor/alpha/SKILL.md": `${Alpha}New content\n` });
-  const link = path.join(sandbox.project, ".claude/skills/alpha");
-  await rm(link, { recursive: true });
+  let requests = 0;
+  let content = Alpha;
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      requests += 1;
+      return new Response(content);
+    },
+  });
 
-  const result = await sandbox.agents(["sync", "--no-update", "--no-ci"]);
-  expect(result.code).toBe(0);
-  expect(result.stderr).not.toContain("Outdated skills");
-  expect(await readFileText(link, "SKILL.md")).toBe(Alpha);
+  try {
+    const url = `http://localhost:${server.port}/SKILL.md`;
+    const added = await sandbox.agents(["skills", "add", url]);
+    expect(added.code).toBe(0);
+    expect(requests).toBeGreaterThan(0);
+    requests = 0;
+    content = `${Alpha}New content\n`;
+    const link = path.join(sandbox.project, ".claude/skills/alpha");
+    await rm(link, { recursive: true });
+
+    const result = await sandbox.agents(["sync", "--no-update", "--no-ci"]);
+    expect(result.code).toBe(0);
+    expect(requests).toBe(0);
+    expect(result.stderr).not.toContain("Outdated skills");
+    expect(await readFileText(link, "SKILL.md")).toBe(Alpha);
+  } finally {
+    await server.stop(true);
+  }
 });
 
 test("--no-ci skips even manifest validation on CI through the install alias", async () => {
@@ -269,8 +285,11 @@ test("adding from a stale workspace preserves a skill added by another run", asy
     sandbox.project
   );
 
-  const added = await sandbox.agents(["skills", "add", "./vendor/alpha"]);
+  const concurrent = `${Alpha}Added by another run\n`;
+  await writeFiles(sandbox.project, { "concurrent/SKILL.md": concurrent });
+  const added = await sandbox.agents(["skills", "add", "./concurrent"]);
   expect(added.code).toBe(0);
+  const before = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
 
   await addSkills(workspace, path.join(sandbox.project, "vendor"), {
     copy: false,
@@ -282,6 +301,12 @@ test("adding from a stale workspace preserves a skill added by another run", asy
 
   const lock = JSON.parse(await readFileText(sandbox.project, ".agents/agents.lock"));
   expect(lock.skills).toEqual(["alpha", "beta"]);
+  const manifest = Bun.TOML.parse(await readFileText(sandbox.project, ".agents/agents.toml"));
+  expect(manifest).toMatchObject({ skills: { alpha: "../concurrent", beta: "../vendor" } });
+  const after = JSON.parse(await readFileText(sandbox.project, "skills-lock.json"));
+  expect(after.skills.alpha).toEqual(before.skills.alpha);
+  expect(await readFileText(sandbox.project, ".agents/skills/alpha/SKILL.md")).toBe(concurrent);
+  expect(await readFileText(sandbox.project, ".agents/skills/beta/SKILL.md")).toBe(Beta);
 });
 
 test("adding skips source validation for a skill kept in the manifest", async () => {
@@ -365,19 +390,22 @@ test("an update reports the harness link it repairs, and not the links it only r
   await rm(path.join(sandbox.project, ".claude/skills/alpha"), { recursive: true });
   const repaired = await sandbox.agents(["skills", "update", "alpha"]);
   expect(repaired.code).toBe(0);
-  expect(repaired.stderr).toMatch(/Relinked 1 Skill[^]*Agents: Claude Code +│/u);
+  expect(repaired.stderr).toContain("Relinked 1 Skill");
+  expect(repaired.stderr).toContain("Agents: Claude Code");
+  expect(repaired.stderr).not.toContain("Codex");
   expect(await readFileText(sandbox.project, ".claude/skills/alpha/SKILL.md")).toBe(Alpha);
 });
 
 test("dry run add writes no manifest, installed skill, or lock", async () => {
   const sandbox = await createProject();
-  const manifest = await readFileText(sandbox.project, ".agents/agents.toml");
-  const result6 = await sandbox.agents(["skills", "add", "./vendor/alpha", "--dry-run"]);
+  const before = await snapshotFiles(sandbox.project);
+  const result = await sandbox.agents(["skills", "add", "./vendor/alpha", "--dry-run"]);
 
-  expect(result6.code).toBe(0);
-  expect(await readFileText(sandbox.project, ".agents/agents.toml")).toBe(manifest);
-  await expect(lstat(path.join(sandbox.project, "skills-lock.json"))).rejects.toThrow();
-  await expect(lstat(path.join(sandbox.project, ".agents/skills/alpha"))).rejects.toThrow();
+  expect(result.code).toBe(0);
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
+  await expect(lstat(path.join(sandbox.project, ".agents/skills/alpha"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 test("global add writes the shared global lock and installs into the home directory", async () => {
@@ -515,14 +543,16 @@ test("foreign harness copies survive cleanup and removal even when their content
 
 test("expanding targets clashes with a foreign folder before writes, and force explicitly replaces it", async () => {
   const sandbox = await createLocalSkillProject();
-  await sandbox.agents(["skills", "install"]);
+  const initial = await sandbox.agents(["skills", "install"]);
+  expect(initial.code).toBe(0);
   await writeFiles(sandbox.project, {
     ".claude/skills/foo/SKILL.md": `${Skill}Foreign\n`,
     ".agents/agents.toml": 'agents = ["claude-code", "codex"]\n[skills]\nfoo = "../source"\n',
   });
+  const before = await snapshotFiles(sandbox.project);
   const failed = await sandbox.agents(["skills", "install"]);
   expect(failed.code).toBe(1);
-  expect(await readFileText(sandbox.project, ".claude/skills/foo/SKILL.md")).toContain("Foreign");
+  expect(await snapshotFiles(sandbox.project)).toEqual(before);
   const forced = await sandbox.agents(["skills", "install", "--force"]);
   expect(forced.code).toBe(0);
   expect(await readFileText(sandbox.project, ".claude/skills/foo/SKILL.md")).toBe(Skill);
@@ -552,11 +582,15 @@ test("a dangling managed link is removed when the skill leaves the manifest", as
     'agents = ["claude-code"]\n[skills]\nfoo = "../source"\n'
   );
 
-  await sandbox.agents(["skills", "install"]);
+  const initial = await sandbox.agents(["skills", "install"]);
+  expect(initial.code).toBe(0);
+  const link = path.join(sandbox.project, ".claude/skills/foo");
+  expect((await lstat(link)).isSymbolicLink()).toBe(true);
   await rm(path.join(sandbox.project, ".agents/skills/foo"), { recursive: true });
+  await expect(realpath(link)).rejects.toMatchObject({ code: "ENOENT" });
   const removed = await sandbox.agents(["skills", "remove", "foo"]);
   expect(removed.code).toBe(0);
-  await expect(lstat(path.join(sandbox.project, ".claude/skills/foo"))).rejects.toThrow();
+  await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("flag fallback remains installed across repeated runs", async () => {
@@ -728,7 +762,7 @@ beta = { source = "${source}", ref = "${pin}", path = "beta" }
   expect(preview.code).toBe(0);
   const report = JSON.parse(preview.stdout);
   expect(report.warnings).toContainEqual(expect.stringContaining("missing upstream: alpha"));
-  expect(report.changes.map((change: { name: string }) => change.name)).toEqual(["beta"]);
+  expect(report.changes).toEqual([expect.objectContaining({ name: "beta" })]);
   expect(await readFileText(sandbox.project, manifest)).toBe(original);
   const update = await sandbox.agents(["skills", "update"]);
   expect(update.code).toBe(0);
@@ -749,7 +783,7 @@ beta = { source = "${source}", ref = "${pin}", path = "beta" }
 
 test("global sync checks freshness after writing MCP servers and releasing the lock", async () => {
   const sandbox = await createSandbox();
-  const checks: boolean[] = [];
+  const checks: Array<boolean> = [];
 
   const server = Bun.serve({
     port: 0,
@@ -775,7 +809,7 @@ test("global sync checks freshness after writing MCP servers and releasing the l
     expect(sync.code).toBe(0);
     expect(checks).toEqual([true]);
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 });
 

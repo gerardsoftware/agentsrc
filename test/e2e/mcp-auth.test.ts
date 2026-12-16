@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { buildCli, createSandbox } from "#test/support/cli.ts";
 import { stub } from "#test/support/stub.ts";
-import { readFileText, writeFiles } from "#test/support/temp.ts";
+import { writeFiles } from "#test/support/temp.ts";
 
 beforeAll(async () => {
   await buildCli();
@@ -31,6 +31,7 @@ async function setupProject(options?: {
   failCodexList?: boolean;
   opencodeStatus?: string;
   failCodexLogin?: boolean;
+  recordLoginExit?: boolean;
 }) {
   const sandbox = await createSandbox();
   await writeFiles(sandbox.project, {
@@ -57,6 +58,14 @@ async function setupProject(options?: {
 
   const logFile = path.join(sandbox.home, "login-calls.jsonl");
 
+  const recordExit = options?.recordLoginExit
+    ? `
+    process.once("exit", () => {
+      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ finished: cli }) + "\\n");
+    });
+  `
+    : "";
+
   const claudeLine =
     options?.claudeStatus ?? "linear: https://mcp.linear.app/mcp (HTTP) - ✓ Connected";
 
@@ -74,7 +83,9 @@ async function setupProject(options?: {
       process.exit(0);
     }
     if (args[0] === "mcp" && args[1] === "login") {
-      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli: "claude", args }) + "\\n");
+      const cli = "claude";
+      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli, args }) + "\\n");
+      ${recordExit}
       process.exit(0);
     }
     `
@@ -89,7 +100,7 @@ async function setupProject(options?: {
     if (args[0] === "mcp" && args[1] === "list") {
       ${
         options?.failCodexList
-          ? 'process.stderr.write("codex unavailable\\n"); process.exit(1);'
+          ? String.raw`process.stderr.write("codex unavailable\n"); process.exit(1);`
           : `process.stdout.write(${JSON.stringify(
               options?.codexListOutput ??
                 JSON.stringify([
@@ -104,8 +115,10 @@ async function setupProject(options?: {
       }
     }
     if (args[0] === "mcp" && args[1] === "login") {
-      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli: "codex", args }) + "\\n");
-      ${options?.failCodexLogin ? 'process.stderr.write("login refused\\n"); process.exit(1);' : "process.exit(0);"}
+      const cli = "codex";
+      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli, args }) + "\\n");
+      ${recordExit}
+      ${options?.failCodexLogin ? String.raw`process.stderr.write("login refused\n"); process.exit(1);` : "process.exit(0);"}
     }
     `
   );
@@ -125,7 +138,9 @@ async function setupProject(options?: {
       process.exit(0);
     }
     if (args[0] === "mcp" && args[1] === "auth") {
-      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli: "opencode", args }) + "\\n");
+      const cli = "opencode";
+      fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli, args }) + "\\n");
+      ${recordExit}
       process.exit(0);
     }
     `
@@ -135,23 +150,28 @@ async function setupProject(options?: {
 }
 
 async function readLoginCalls(sandboxHome: string) {
-  try {
-    const text = await readFileText(sandboxHome, "login-calls.jsonl");
+  const log = Bun.file(path.join(sandboxHome, "login-calls.jsonl"));
 
-    return text
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  } catch {
+  if (!(await log.exists())) {
     return [];
   }
+
+  const calls = Bun.JSONL.parseChunk(await log.text());
+  expect(calls.done).toBe(true);
+
+  return calls.values;
 }
 
-test("mcp auth --status --json reports per-harness states and skips static-header and stdio servers", async () => {
+test("mcp auth --status reports per-harness states without starting logins", async () => {
   const { sandbox, env } = await setupProject();
 
+  const plain = await sandbox.agents(["mcp", "auth", "--status"], env);
+  expect(plain.code).toBe(0);
+  expect(plain.stderr).toContain("Needs authentication");
+  expect(await readLoginCalls(sandbox.home)).toEqual([]);
+
   const result = await sandbox.agents(["mcp", "auth", "--status", "--json"], env);
+  expect(await readLoginCalls(sandbox.home)).toEqual([]);
 
   expect(result.code).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual({
@@ -176,14 +196,23 @@ test("mcp auth --status --json reports per-harness states and skips static-heade
 });
 
 test("mcp auth skips already-authenticated harnesses and logs into remaining harnesses sequentially", async () => {
-  const { sandbox, env } = await setupProject();
+  const { sandbox, env, logFile } = await setupProject({ recordLoginExit: true });
+  await stub(
+    sandbox,
+    "agy",
+    `
+    require("node:fs").appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cli: "agy", args: process.argv.slice(2) }) + "\\n");
+  `
+  );
 
   const result = await sandbox.agents(["mcp", "auth"], env);
 
   expect(result.code).toBe(0);
   expect(await readLoginCalls(sandbox.home)).toEqual([
     { cli: "codex", args: ["mcp", "login", "linear"] },
+    { finished: "codex" },
     { cli: "opencode", args: ["mcp", "auth", "linear"] },
+    { finished: "opencode" },
   ]);
   expect(result.stderr).toContain("Antigravity");
   expect(result.stderr).toContain("/mcp");

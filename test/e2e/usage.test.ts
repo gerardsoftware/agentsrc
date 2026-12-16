@@ -1,20 +1,31 @@
 import { beforeAll, expect, test } from "bun:test";
 
 import { buildCli, createSandbox } from "#test/support/cli.ts";
+import { stub } from "#test/support/stub.ts";
 import { writeFiles } from "#test/support/temp.ts";
 
 beforeAll(buildCli);
 
-test("usage needs no manifest and reports missing logins in valid JSON", async () => {
-  const sandbox = await createSandbox();
-  const result = await sandbox.agents(["usage", "codex", "--json"]);
-  expect(result.code).toBe(1);
-  expect(JSON.parse(result.stdout)).toEqual({
-    providers: [],
-    errors: [{ provider: "codex", message: "Sign in with the codex CLI first." }],
-  });
-  expect(result.stderr).toBe("");
-});
+test.each(["codex", "claude", "opencode"])(
+  "usage %s needs no manifest and reports a missing login in valid JSON",
+  async (provider) => {
+    const sandbox = await createSandbox();
+    // Prevent Claude from consulting the macOS keychain for a missing credentials file.
+    if (provider === "claude") {
+      await writeFiles(sandbox.home, { ".claude/.credentials.json": "{}" });
+    }
+
+    const env =
+      provider === "opencode" ? await stub(sandbox, "opencode", 'console.log("[]");') : {};
+    const result = await sandbox.agents(["usage", provider, "--json"], env);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout)).toEqual({
+      providers: [],
+      errors: [{ provider, message: `Sign in with the ${provider} CLI first.` }],
+    });
+    expect(result.stderr).toBe("");
+  }
+);
 
 test("unknown usage providers and malformed reset retry keys are usage errors", async () => {
   const sandbox = await createSandbox();
@@ -54,7 +65,7 @@ test("malformed credentials cannot leak tokens through error output", async () =
   expect(result.stderr).toContain("Sign in");
 });
 
-test("usage without a harness returns only detected harnesses", async () => {
+test("usage reports no signed-in agents for an empty home", async () => {
   const sandbox = await createSandbox();
   const result = await sandbox.agents(["usage", "--json"]);
   expect(result.code).toBe(1);
@@ -63,6 +74,65 @@ test("usage without a harness returns only detected harnesses", async () => {
     errors: [{ provider: null, message: expect.stringContaining("No signed-in agents") }],
   });
   expect(result.stderr).toBe("");
+});
+
+test("usage discovers only installed harnesses and resolves explicit CLI aliases", async () => {
+  const sandbox = await createSandbox([".gemini/antigravity"]);
+  const agy = {
+    status: "SUCCESS",
+    command: {
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [{ id: "gemini", window: "5h", remaining_fraction: 0.75 }],
+          },
+        ],
+      },
+    },
+  };
+  const omp = {
+    reports: [
+      {
+        provider: "anthropic",
+        limits: [{ id: "5h", label: "Claude", amount: { usedFraction: 0.6, unit: "percent" } }],
+      },
+    ],
+  };
+
+  const env = await stub(sandbox, "agy", `console.log(JSON.stringify(${JSON.stringify(agy)}));`);
+  await stub(sandbox, "omp", `console.log(JSON.stringify(${JSON.stringify(omp)}));`);
+
+  const detected = await sandbox.agents(["usage", "--json"], env);
+  expect(detected.code, detected.stderr).toBe(0);
+  expect(JSON.parse(detected.stdout)).toEqual({
+    providers: [expect.objectContaining({ provider: "antigravity" })],
+    errors: [],
+  });
+
+  const byName = await sandbox.agents(["usage", "agy", "--json"], env);
+  expect(byName.code, byName.stderr).toBe(0);
+  expect(JSON.parse(byName.stdout)).toEqual({
+    providers: [expect.objectContaining({ provider: "antigravity" })],
+    errors: [],
+  });
+
+  const explicit = await sandbox.agents(["usage", "omp", "--json"], env);
+  expect(explicit.code, explicit.stderr).toBe(0);
+  expect(JSON.parse(explicit.stdout)).toEqual({
+    providers: [expect.objectContaining({ provider: "oh-my-pi" })],
+    errors: [],
+  });
+});
+
+test.each(["pi", "t3code"])("usage rejects the unsupported harness %s", async (name) => {
+  const sandbox = await createSandbox();
+  const result = await sandbox.agents(["usage", name, "--json"]);
+  expect(result.code).toBe(2);
+  expect(JSON.parse(result.stdout)).toEqual({
+    providers: [],
+    errors: [{ provider: name, message: expect.stringContaining("unavailable") }],
+  });
 });
 
 test("reset selection requires a terminal when no harness is supplied", async () => {

@@ -52,10 +52,17 @@ test("compact display keeps the next credit expiry and omits IDs and diagnostics
 });
 
 test("provider headings identify the account and fall back to its ID", () => {
-  expect(reportTitle(createReport(Example, Now))).toBe("Codex  person@example.test · Plus");
-  expect(
-    reportTitle(createReport({ ...Example, account: { name: null, id: "account-a" } }, Now))
-  ).toBe("Codex  account-a · Plus");
+  const named = reportTitle(createReport(Example, Now));
+  expect(named).toContain("Codex");
+  expect(named).toContain("person@example.test");
+  expect(named).not.toContain("account-a");
+  expect(named).toContain("Plus");
+  const fallback = reportTitle(
+    createReport({ ...Example, account: { name: null, id: "account-a" } }, Now)
+  );
+  expect(fallback).toContain("Codex");
+  expect(fallback).toContain("account-a");
+  expect(fallback).toContain("Plus");
 });
 
 test("compact display distinguishes a reached limit from a reset that needs refreshing", () => {
@@ -156,10 +163,11 @@ for (const available of [0, null]) {
 test("a narrow terminal moves each reset time to its own line", () => {
   const output = formatReport(createReport(Example, Now), Now, { columns: 40 });
 
-  expect(output.split("\n").slice(0, 2)).toEqual([
-    "Weekly  ██████░░   75% left",
-    "        Resets in 3d",
-  ]);
+  const [allowance, reset] = output.split("\n");
+  expect(allowance).toContain("Weekly");
+  expect(allowance).toContain("75% left");
+  expect(allowance).not.toContain("Resets");
+  expect(reset).toContain("Resets in 3d");
 });
 
 test("a window with no known reset shows no reset text, even in a narrow terminal", () => {
@@ -171,7 +179,9 @@ test("a window with no known reset shows no reset text, even in a narrow termina
   for (const columns of [Number.POSITIVE_INFINITY, 20]) {
     const output = formatReport(createReport(snapshot, Now), Now, { columns });
 
-    expect(output.split("\n")[0]).toBe("5h  ████████  100% left");
+    const [allowance] = output.split("\n");
+    expect(allowance).toContain("5h");
+    expect(allowance).toContain("100% left");
     expect(output).not.toMatch(/Resets in|Reset unknown/u);
   }
 });

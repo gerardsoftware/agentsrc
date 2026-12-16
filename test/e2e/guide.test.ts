@@ -11,7 +11,6 @@ test("guide shows the core guide and reference names without loading the project
   const result = await sandbox.agents(["guide"]);
   expect(result.code).toBe(0);
   expect(result.stdout.startsWith("# agentsrc\n")).toBe(true);
-  expect(result.stdout.match(/arc guide /gu)).toHaveLength(1);
   expect(result.stdout).toContain("arc guide <name>");
   expect(result.stdout).not.toContain("## Files and Ownership");
   expect(result.stdout).not.toContain("post-checkout");

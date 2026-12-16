@@ -1,6 +1,7 @@
-import "#test/support/temp.ts";
 import { afterEach, describe, expect, it } from "bun:test";
+import path from "node:path";
 
+import { createTempDir, readFileText, writeFiles } from "#test/support/temp.ts";
 import { openInEditor } from "#util/open.ts";
 
 const Saved = { EDITOR: process.env.EDITOR, VISUAL: process.env.VISUAL };
@@ -11,10 +12,17 @@ afterEach(() => {
 });
 
 Posix("openInEditor", () => {
-  it("an editor that succeeds", async () => {
-    setEditor("true");
+  it("uses VISUAL before EDITOR and passes the file as one argument", async () => {
+    const root = await createTempDir();
+    const target = path.join(root, "meeting notes.md");
+    await writeFiles(root, {
+      "editor.cjs": `require("node:fs").writeFileSync(__dirname + "/args.json", JSON.stringify(process.argv.slice(2)));`,
+    });
+    setEditor("false", `node "${path.join(root, "editor.cjs")}" --wait`);
 
-    expect(await openInEditor("notes.md")).toBeUndefined();
+    await openInEditor(target);
+
+    expect(JSON.parse(await readFileText(root, "args.json"))).toEqual(["--wait", target]);
   });
 
   it("an editor that fails", async () => {

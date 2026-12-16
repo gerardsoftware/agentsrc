@@ -96,7 +96,9 @@ test("OpenCode Console OAuth supplies the workspace header and account identity"
         ])
       ),
     (_url, init) => {
-      expect(new Headers(init.headers).get("x-opencode-org-id")).toBe("org-a");
+      const headers = new Headers(init.headers);
+      expect(headers.get("x-opencode-org-id")).toBe("org-a");
+      expect(headers.get("Authorization")).toBe("Bearer console-token");
 
       return Promise.resolve(Response.json(Usage));
     }
@@ -153,15 +155,18 @@ test("no OpenCode Go login means no usage connection", async () => {
 });
 
 test("malformed credential exports cannot disclose secret values", async () => {
-  await expect(
-    createOpenCodeUsage(() =>
-      Promise.resolve(
-        JSON.stringify([
-          { ...Export[0], value: { type: "key", key: { secret: "never-print-this" } } },
-        ])
-      )
-    ).connect()
-  ).rejects.toThrow("Cannot read OpenCode credentials");
+  const source = createOpenCodeUsage(() =>
+    Promise.resolve(
+      JSON.stringify([
+        { ...Export[0], value: { type: "key", key: { secret: "never-print-this" } } },
+      ])
+    )
+  );
+
+  const failure = await source.connect().catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(Error);
+  expect(String(failure)).toContain("Cannot read OpenCode credentials");
+  expect(String(failure)).not.toContain("never-print-this");
 });
 
 test("server time identifies the idle reset despite request latency", async () => {

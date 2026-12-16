@@ -47,9 +47,12 @@ test("add merges into .agents/mcp_config.json and remove deletes only the named 
   });
 
   const file = await Antigravity.mcp.add(scope, createServer("db", { command: "node" }));
-  await Antigravity.mcp.remove(scope, "mine");
-
   expect(file).toBe(path.join(root, ".agents", "mcp_config.json"));
+  expect(JSON.parse(await readFileText(root, ".agents/mcp_config.json"))).toEqual({
+    mcpServers: { mine: { command: "mine" }, db: { command: "node" } },
+  });
+
+  await Antigravity.mcp.remove(scope, "mine");
   expect(JSON.parse(await readFileText(root, ".agents/mcp_config.json"))).toEqual({
     mcpServers: { db: { command: "node" } },
   });

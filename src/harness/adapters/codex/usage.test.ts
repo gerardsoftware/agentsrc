@@ -13,10 +13,16 @@ const Credentials = { token: "test-secret", accountId: "workspace" };
 const Now = Date.parse("2026-11-16T12:00:00Z");
 
 test("passes Codex account headers and preserves usage when inventory fails", async () => {
+  const requests: Array<{ url: string; account: string | null; authorization: string | null }> = [];
   const result = await readCodexUsage(
     Credentials,
     (url, init) => {
-      expect(new Headers(init?.headers).get("ChatGPT-Account-Id")).toBe("workspace");
+      const headers = new Headers(init.headers);
+      requests.push({
+        url,
+        account: headers.get("ChatGPT-Account-Id"),
+        authorization: headers.get("Authorization"),
+      });
 
       if (String(url).endsWith("/usage")) {
         return Promise.resolve(
@@ -38,33 +44,55 @@ test("passes Codex account headers and preserves usage when inventory fails", as
     Now
   );
 
+  expect(requests).toEqual([
+    {
+      url: "https://chatgpt.com/backend-api/wham/usage",
+      account: "workspace",
+      authorization: "Bearer test-secret",
+    },
+    {
+      url: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+      account: "workspace",
+      authorization: "Bearer test-secret",
+    },
+  ]);
   expect(result.windows[0]?.label).toBe("Usage weekly");
   expect(result.resets.available).toBe(2);
   expect(result.resets.credits).toEqual([]);
 });
 
-test("does not treat HTTP success as a successful reset", async () => {
-  const result = await claimCodexReset(Credentials, "credit-a", "request-a", (_url, init) => {
-    expect(JSON.parse(String(init?.body))).toEqual({
+test.each([
+  { code: "nothing_to_reset", success: false },
+  { code: "reset", success: true },
+])("Codex posts an authenticated claim and handles $code", async ({ code, success }) => {
+  const result = await claimCodexReset(Credentials, "credit-a", "request-a", (url, init) => {
+    expect(url).toBe("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume");
+    const headers = new Headers(init.headers);
+    expect(headers.get("ChatGPT-Account-Id")).toBe("workspace");
+    expect(headers.get("Authorization")).toBe("Bearer test-secret");
+    expect(JSON.parse(String(init.body))).toEqual({
       credit_id: "credit-a",
       redeem_request_id: "request-a",
     });
-    expect(init?.method).toBe("POST");
+    expect(init.method).toBe("POST");
 
-    return Promise.resolve(Response.json({ code: "nothing_to_reset" }));
+    return Promise.resolve(Response.json({ code }));
   });
 
-  expect(result).toEqual({ outcome: "nothing_to_reset", success: false });
+  expect(result).toEqual({ outcome: code, success });
 });
 
 test("HTTP errors never include response bodies or tokens", async () => {
-  await expect(
-    readCodexUsage(
-      Credentials,
-      () => Promise.resolve(new Response("test-secret", { status: 401 })),
-      Now
-    )
-  ).rejects.toThrow("Sign in");
+  const failure = await readCodexUsage(
+    Credentials,
+    () => Promise.resolve(new Response("private-response-body", { status: 401 })),
+    Now
+  ).catch((error: unknown) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(String(failure)).toContain("Sign in");
+  expect(String(failure)).not.toContain("private-response-body");
+  expect(String(failure)).not.toContain(Credentials.token);
 });
 
 test("a lost claim response causes no automatic second consume", async () => {

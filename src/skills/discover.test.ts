@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -12,42 +12,6 @@ import {
 import { Ui } from "#ui.ts";
 
 import { createTempDir } from "../../test/conformance/source-fixture.ts";
-
-let root: string;
-
-beforeEach(async () => {
-  root = await createTempDir("discover");
-  spyOn(Ui, "warn").mockImplementation(() => {});
-});
-
-afterEach(async () => {
-  await rm(root, { force: true, recursive: true });
-});
-
-async function writeSkill(dir: string, name: string, extra = "") {
-  await writeFiles({
-    [`${dir}/SKILL.md`]: `---\nname: ${name}\ndescription: The ${name} skill\n${extra}---\n# ${name}\n`,
-  });
-}
-
-async function writeFiles(files: Record<string, string>) {
-  await Promise.all(
-    Object.entries(files).map(async ([file, content]) => {
-      const target = path.join(root, file);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, content);
-    })
-  );
-}
-
-async function discoverNames(options: { subpath?: string; requested?: string[] } = {}) {
-  const found = await discoverSkills(root, {
-    requested: options.requested,
-    subpath: options.subpath,
-  });
-
-  return found.map((skill) => skill.name);
-}
 
 test.each([
   ["My Skill", "my-skill"],
@@ -82,99 +46,145 @@ test("sanitizeMetadata removes terminal escapes and collapses line breaks", () =
   );
 });
 
-test("a path that points at a skill finds that skill alone", async () => {
-  await writeSkill("skills/a", "alpha");
-  await writeSkill("skills/a/inner", "inner");
-  await writeSkill("skills/b", "beta");
+describe("discoverSkills", () => {
+  let root: string;
 
-  expect(await discoverNames({ subpath: "skills/a" })).toEqual(["alpha"]);
-});
-
-test("the root is searched one level deep and known containers three levels deep", async () => {
-  await writeSkill("top", "top");
-  await writeSkill("examples/deep/x", "too-deep");
-  await writeSkill("skills/cat/sub/leaf", "leaf");
-  await writeSkill(".claude/skills/claude-one", "claude-one");
-
-  const names = await discoverNames();
-
-  expect(names.toSorted()).toEqual(["claude-one", "leaf", "top"]);
-});
-
-test("nothing found in the usual places falls back to a full search", async () => {
-  await writeSkill("examples/deep/x", "deep");
-
-  expect(await discoverNames()).toEqual(["deep"]);
-});
-
-test("a requested skill missing from the usual places triggers a full search", async () => {
-  await writeSkill("skills/a", "alpha");
-  await writeSkill("examples/deep/x", "deep");
-
-  expect(await discoverNames()).toEqual(["alpha"]);
-  const names = await discoverNames({ requested: ["deep"] });
-
-  expect(names.toSorted()).toEqual(["alpha", "deep"]);
-});
-
-test("the first skill of a name wins, in priority order", async () => {
-  await writeSkill("skills/one", "same");
-  await writeFiles({ "skills/one/marker": "first" });
-  await writeSkill(".agents/skills/two", "same");
-
-  const found = await discoverSkills(root, { requested: undefined, subpath: undefined });
-
-  expect(found.map((skill) => path.relative(root, skill.dir))).toEqual(["skills/one"]);
-});
-
-test("an internal skill is hidden unless it is requested by name", async () => {
-  await writeSkill("skills/a", "alpha");
-  await writeSkill("skills/secret", "secret", 'metadata:\n  internal: "true"\n');
-
-  expect(await discoverNames()).toEqual(["alpha"]);
-  const names = await discoverNames({ requested: ["secret"] });
-
-  expect(names.toSorted()).toEqual(["alpha", "secret"]);
-});
-
-test("a skill the source only has installed, according to its own lock, is not offered", async () => {
-  await writeSkill("skills/mine", "mine");
-  await writeSkill(".agents/skills/borrowed", "borrowed");
-  await writeFiles({ "skills-lock.json": '{ "version": 2, "skills": { "borrowed": {} } }' });
-
-  expect(await discoverNames()).toEqual(["mine"]);
-});
-
-test("skills.sh.json paths and plugin manifests add skill directories", async () => {
-  await writeSkill("tools/extra/one", "from-config");
-  await writeSkill("plugins/docs/skills/two", "from-plugin");
-  await writeFiles({
-    ".claude-plugin/marketplace.json": JSON.stringify({
-      plugins: [{ name: "docs", skills: ["./skills/two"], source: "./plugins/docs" }],
-    }),
-    "skills.sh.json": JSON.stringify({ paths: ["./tools/extra", "../outside", 42] }),
+  beforeEach(async () => {
+    root = path.join(await createTempDir("discover"), "source");
   });
 
-  const found = await discoverSkills(root, { requested: undefined, subpath: undefined });
+  async function writeSkill(dir: string, name: string, extra = "") {
+    await writeFiles({
+      [`${dir}/SKILL.md`]: `---\nname: ${name}\ndescription: The ${name} skill\n${extra}---\n# ${name}\n`,
+    });
+  }
 
-  expect(found.map((skill) => [skill.name, skill.pluginName])).toEqual([
-    ["from-config", undefined],
-    ["from-plugin", "docs"],
-  ]);
-});
+  async function writeFiles(files: Record<string, string>) {
+    await Promise.all(
+      Object.entries(files).map(async ([file, content]) => {
+        const target = path.join(root, file);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, content);
+      })
+    );
+  }
 
-test("a SKILL.md without a name or description is skipped with a warning", async () => {
-  await writeFiles({ "skills/bad/SKILL.md": "---\nname: bad\n---\n" });
-  await writeSkill("skills/good", "good");
+  async function discoverNames(options: { subpath?: string; requested?: Array<string> } = {}) {
+    const found = await discoverSkills(root, {
+      requested: options.requested,
+      subpath: options.subpath,
+    });
 
-  expect(await discoverNames()).toEqual(["good"]);
-  expect(Ui.warn).toHaveBeenCalledWith(expect.stringContaining("skills/bad/SKILL.md"));
-});
+    return found.map((skill) => skill.name);
+  }
 
-test("a subpath that leaves the source is refused", async () => {
-  await expect(discoverSkills(root, { requested: undefined, subpath: "../x" })).rejects.toThrow(
-    "leaves the source"
-  );
+  test("a path that points at a skill finds that skill alone", async () => {
+    await writeSkill("skills/a", "alpha");
+    await writeSkill("skills/a/inner", "inner");
+    await writeSkill("skills/b", "beta");
+
+    expect(await discoverNames({ subpath: "skills/a" })).toEqual(["alpha"]);
+  });
+
+  test("the root is searched one level deep and known containers three levels deep", async () => {
+    await writeSkill("top", "top");
+    await writeSkill("examples/deep/x", "too-deep");
+    await writeSkill("skills/cat/sub/leaf", "leaf");
+    await writeSkill(".claude/skills/claude-one", "claude-one");
+
+    const names = await discoverNames();
+
+    expect(names.toSorted()).toEqual(["claude-one", "leaf", "top"]);
+  });
+
+  test("nothing found in the usual places falls back to a full search", async () => {
+    await writeSkill("examples/deep/x", "deep");
+
+    expect(await discoverNames()).toEqual(["deep"]);
+  });
+
+  test("a requested skill missing from the usual places triggers a full search", async () => {
+    await writeSkill("skills/a", "alpha");
+    await writeSkill("examples/deep/x", "deep");
+
+    expect(await discoverNames()).toEqual(["alpha"]);
+    const names = await discoverNames({ requested: ["deep"] });
+
+    expect(names.toSorted()).toEqual(["alpha", "deep"]);
+  });
+
+  test("the first skill of a name wins, in priority order", async () => {
+    await writeSkill("skills/one", "same");
+    await writeFiles({ "skills/one/marker": "first" });
+    await writeSkill(".agents/skills/two", "same");
+
+    const found = await discoverSkills(root, { requested: undefined, subpath: undefined });
+
+    expect(found.map((skill) => path.relative(root, skill.dir))).toEqual(["skills/one"]);
+  });
+
+  test("an internal skill is hidden unless it is requested by name", async () => {
+    await writeSkill("skills/a", "alpha");
+    await writeSkill("skills/secret", "secret", 'metadata:\n  internal: "true"\n');
+
+    expect(await discoverNames()).toEqual(["alpha"]);
+    const names = await discoverNames({ requested: ["secret"] });
+
+    expect(names.toSorted()).toEqual(["alpha", "secret"]);
+  });
+
+  test("a skill the source only has installed, according to its own lock, is not offered", async () => {
+    await writeSkill("skills/mine", "mine");
+    await writeSkill(".agents/skills/borrowed", "borrowed");
+    await writeFiles({ "skills-lock.json": '{ "version": 2, "skills": { "borrowed": {} } }' });
+
+    expect(await discoverNames()).toEqual(["mine"]);
+  });
+
+  test("skills.sh.json paths and plugin manifests add skill directories", async () => {
+    await writeSkill("../outside/secret", "outside-source");
+    await writeSkill("tools/extra/one", "from-config");
+    await writeSkill("plugins/docs/skills/two", "from-plugin");
+    await writeFiles({
+      ".claude-plugin/marketplace.json": JSON.stringify({
+        plugins: [{ name: "docs", skills: ["./skills/two"], source: "./plugins/docs" }],
+      }),
+      "skills.sh.json": JSON.stringify({
+        paths: ["./tools/extra", "../outside", "./tools/../../outside", 42],
+      }),
+    });
+
+    const found = await discoverSkills(root, { requested: undefined, subpath: undefined });
+
+    expect(found.map((skill) => [skill.name, skill.pluginName])).toEqual([
+      ["from-config", undefined],
+      ["from-plugin", "docs"],
+    ]);
+  });
+
+  test("a SKILL.md without a name or description is skipped with a warning", async () => {
+    await writeFiles({
+      "skills/no-description/SKILL.md": "---\nname: bad\n---\n",
+      "skills/no-name/SKILL.md": "---\ndescription: Missing name\n---\n",
+    });
+    await writeSkill("skills/good", "good");
+    const warn = spyOn(Ui, "warn").mockImplementation(() => {});
+    try {
+      expect(await discoverNames()).toEqual(["good"]);
+      for (const folder of ["no-description", "no-name"]) {
+        const file = path.join("skills", folder, "SKILL.md");
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(file));
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("a subpath that leaves the source is refused", async () => {
+    await expect(discoverSkills(root, { requested: undefined, subpath: "../x" })).rejects.toThrow(
+      "leaves the source"
+    );
+  });
 });
 
 test("filterSkills matches the exact name first, then a name that differs in case or separators", () => {

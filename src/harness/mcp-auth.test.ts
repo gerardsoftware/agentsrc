@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { chmod } from "node:fs/promises";
 import path from "node:path";
 
-import { Antigravity } from "#harness/adapters/antigravity/index.ts";
 import { ClaudeCode } from "#harness/adapters/claude-code/index.ts";
 import { Codex } from "#harness/adapters/codex/index.ts";
 import { OpenCode } from "#harness/adapters/opencode/index.ts";
@@ -193,9 +192,4 @@ test("OpenCode.mcp.auth.login runs opencode mcp auth <name>", async () => {
   await OpenCode.mcp.auth?.login(scope, "notion", {});
 
   expect(JSON.parse(await readFileText(root, "args.json"))).toEqual(["mcp", "auth", "notion"]);
-});
-
-test("Antigravity advertises a manual auth hint and no CLI auth handler", () => {
-  expect(Antigravity.mcp.auth).toBeUndefined();
-  expect(Antigravity.mcp.manualAuthHint).toContain("/mcp");
 });

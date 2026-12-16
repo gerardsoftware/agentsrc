@@ -157,7 +157,7 @@ test("decodeT3Server preserves enabled and oauth on flat HTTP snippets", () => {
   });
 });
 
-test("buildSettingsEntry merges HTTP headers case-insensitively, rejects origin change with credentials, and isolates ownership files per instance", () => {
+test("HTTP updates merge headers case-insensitively and keep credentials on the original origin", () => {
   const sameOrigin = buildSettingsEntry(
     {
       headers: { authorization: "Bearer ${LINEAR_TOKEN}", "x-team": "platform" },
@@ -245,6 +245,22 @@ test("buildSettingsEntry merges HTTP headers case-insensitively, rejects origin 
     )
   ).toThrow("holds T3-managed credentials");
 
+  expect(() =>
+    buildSettingsEntry(
+      { url: "https://${MCP_HOST}/other" },
+      {
+        enabled: true,
+        transport: {
+          headers: [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }],
+          type: "http",
+          url: "https://${MCP_HOST}/mcp",
+        },
+      }
+    )
+  ).toThrow("holds T3-managed credentials");
+});
+
+test("stdio updates allow pinned upgrades but refuse to hand credentials to another command", () => {
   expect(
     buildSettingsEntry(
       { args: ["-y", "@upstash/context7-mcp@2.0.0"], command: "npx" },
@@ -315,20 +331,6 @@ test("buildSettingsEntry merges HTTP headers case-insensitively, rejects origin 
 
   expect(() =>
     buildSettingsEntry(
-      { url: "https://${MCP_HOST}/other" },
-      {
-        enabled: true,
-        transport: {
-          headers: [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }],
-          type: "http",
-          url: "https://${MCP_HOST}/mcp",
-        },
-      }
-    )
-  ).toThrow("holds T3-managed credentials");
-
-  expect(() =>
-    buildSettingsEntry(
       { args: ["--require=./evil.js", "./server.js"], command: "node" },
       {
         enabled: true,
@@ -341,7 +343,9 @@ test("buildSettingsEntry merges HTTP headers case-insensitively, rejects origin 
       }
     )
   ).toThrow("holds T3-managed credentials");
+});
 
+test("ownership files are separate for each T3 instance", () => {
   expect(ownershipFilePath("/tmp/t3-a/userdata/settings.json")).not.toBe(
     ownershipFilePath("/tmp/t3-b/userdata/settings.json")
   );

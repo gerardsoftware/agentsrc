@@ -3,12 +3,15 @@ import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { z } from "zod";
+
 import { testEnvironment } from "#test/support/environment.ts";
-import { createTempDir } from "#test/support/temp.ts";
+import { createTempDir, readFileText } from "#test/support/temp.ts";
 
 const run = promisify(execFile);
 const Entry = path.resolve(import.meta.dirname, "..", "..", "dist", "index.js");
 const Executable = process.env.ARC_TEST_EXECUTABLE;
+const McpConfigSchema = z.object({ mcpServers: z.record(z.string(), z.json()) });
 
 export interface CliResult {
   code: number;
@@ -21,9 +24,9 @@ export interface Sandbox {
   home: string;
   project: string;
   /** Runs the compiled executable when requested, otherwise the Node bundle. */
-  agents: (args: string[], env?: Record<string, string>) => Promise<CliResult>;
+  agents: (args: Array<string>, env?: Record<string, string>) => Promise<CliResult>;
   /** Runs the CLI as `agents` does, from `cwd` instead of the project directory. */
-  agentsIn: (cwd: string, args: string[], env?: Record<string, string>) => Promise<CliResult>;
+  agentsIn: (cwd: string, args: Array<string>, env?: Record<string, string>) => Promise<CliResult>;
 }
 
 /** The disposable checkout starts without dist. Reuse the first build across test files. */
@@ -39,7 +42,7 @@ export async function buildCli() {
  * Creates a sandbox. `detected` names config directories to create in the home, relative to it,
  * such as `.claude`, so that the harness counts as installed.
  */
-export async function createSandbox(detected: string[] = []): Promise<Sandbox> {
+export async function createSandbox(detected: Array<string> = []): Promise<Sandbox> {
   const home = await createTempDir();
   const project = path.join(home, "project");
   await mkdir(project, { recursive: true });
@@ -53,11 +56,18 @@ export async function createSandbox(detected: string[] = []): Promise<Sandbox> {
   };
 }
 
+/** Read the servers written to a project's Claude Code configuration. */
+export async function readMcpServers(project: string) {
+  const config = McpConfigSchema.parse(JSON.parse(await readFileText(project, ".mcp.json")));
+
+  return config.mcpServers;
+}
+
 /** Resolve the same working directory, environment and executable for pipes and terminals. */
 export async function cliInvocation(
   home: string,
   cwd: string,
-  args: string[],
+  args: Array<string>,
   overrides: Record<string, string> = {}
 ) {
   const directory = await realpath(cwd);
@@ -67,17 +77,25 @@ export async function cliInvocation(
     throw new Error("CLI working directory is outside the sandbox.");
   }
 
-  const command: [string, ...string[]] =
+  const command: [string, ...Array<string>] =
     Executable === undefined ? ["node", Entry, ...args] : [path.resolve(Executable), ...args];
 
   return { command, cwd: directory, env: { ...testEnvironment(process.env, home), ...overrides } };
 }
 
 async function runCli(
-  args: string[],
+  args: Array<string>,
   options: { cwd: string; home: string; env: Record<string, string> }
 ): Promise<CliResult> {
-  const { command, cwd, env } = await cliInvocation(options.home, options.cwd, args, options.env);
+  return await runInvocation(await cliInvocation(options.home, options.cwd, args, options.env));
+}
+
+/** Spawn a prepared command immediately, before returning its pending result. */
+export async function runInvocation({
+  command,
+  cwd,
+  env,
+}: Awaited<ReturnType<typeof cliInvocation>>): Promise<CliResult> {
   const [program, ...parameters] = command;
 
   try {

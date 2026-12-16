@@ -28,13 +28,11 @@ test("a lock left by an exited run is broken, and the lock is gone after the ste
   const stale = { host: hostname(), pid: getExitedPid(), token: "stale" };
   await writeFiles(scope.root, { ".git/agentsrc/local.lock": JSON.stringify(stale) });
 
-  const held = await withLocalLock(scope, async () => {
-    const text = await readFileText(scope.root, ".git/agentsrc/local.lock");
+  const held = await withLocalLock(scope, () =>
+    readFileText(scope.root, ".git/agentsrc/local.lock")
+  );
 
-    return JSON.parse(text);
-  });
-
-  expect(held).toMatchObject({ host: hostname(), pid: process.pid });
+  expect(JSON.parse(held)).toMatchObject({ host: hostname(), pid: process.pid });
   await expect(Bun.file(lock).exists()).resolves.toBe(false);
 });
 
@@ -54,17 +52,32 @@ test("steps of one run that nest share the lock instead of waiting for themselve
 
 test("concurrent steps run one at a time", async () => {
   const scope = await createScope();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const completed: Array<number> = [];
   let active = 0;
   let most = 0;
 
-  const step = async () => {
-    active += 1;
-    most = Math.max(most, active);
-    await Bun.sleep(20);
-    active -= 1;
-  };
+  const steps = [1, 2, 3].map((id) =>
+    withLocalLock(scope, async () => {
+      active += 1;
+      most = Math.max(most, active);
+      entered.resolve();
+      await release.promise;
+      await readFileText(scope.root, ".git/agentsrc/local.lock");
+      completed.push(id);
+      active -= 1;
+    })
+  );
 
-  await Promise.all([1, 2, 3].map(() => withLocalLock(scope, step)));
-
+  const finished = Promise.all(steps);
+  try {
+    await Promise.race([entered.promise, finished]);
+    expect(await Bun.file(path.join(scope.root, ".git/agentsrc/local.lock")).exists()).toBe(true);
+  } finally {
+    release.resolve();
+  }
+  await finished;
+  expect(completed.toSorted((a, b) => a - b)).toEqual([1, 2, 3]);
   expect(most).toBe(1);
 });
