@@ -123,6 +123,13 @@ jobs:
             extension: .exe
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          # Turbo cannot traverse skill links into node_modules on Windows.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.agents/skills/
+            !/.claude/skills/
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
