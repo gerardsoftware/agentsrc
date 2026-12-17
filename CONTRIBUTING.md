@@ -45,11 +45,13 @@ dependencies. For user documentation, see the [README](README.md), [Skills](docs
 
 ### Changesets
 
-Add a changeset for user-visible changes:
+Use Changepress to add a changeset for user-visible changes.
 
 ```bash
 bun run changeset
 ```
+
+Run `bun run changepress ci` to validate changesets and preview the release.
 
 Pushes to `main` reuse successful PR checks and standalone binaries when the tested Git tree matches
 exactly. Reuse requires a branch in this repository and all six binary artifacts, retained for seven

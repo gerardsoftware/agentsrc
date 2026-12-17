@@ -50,7 +50,7 @@ import type { DeclaredSkill, SkillPlan } from "#skills/plan.ts";
 import { parseSource, toManifestSource } from "#skills/source.ts";
 import type { ParsedSource } from "#skills/source.ts";
 import { Ui } from "#ui.ts";
-import type { ListItem } from "#ui.ts";
+import type { ListItem, UiMessage } from "#ui.ts";
 import { getValue, isTable } from "#util/config-value.ts";
 import type { ConfigTable } from "#util/config-value.ts";
 import { readText } from "#util/read-text.ts";
@@ -110,7 +110,13 @@ export async function withSkillInstalls<T>(
     const cache = createSourceCache(AbortSignal.timeout(5000));
 
     try {
-      await withSkillCheck(() => Promise.all(checks.map((check) => warnOutdated(check, cache))));
+      const outcomes = await withSkillCheck(() =>
+        Promise.all(checks.map((check) => checkOutdated(check, cache)))
+      );
+
+      for (const outcome of outcomes) {
+        reportOutdated(outcome);
+      }
     } finally {
       await cache.dispose();
     }
@@ -401,16 +407,41 @@ async function runRemove(workspace: Workspace, names: Array<string>) {
 
 async function withSkillCheck<T>(check: () => Promise<T>) {
   const progress = Ui.isInteractive() ? Ui.spinner() : undefined;
-  progress?.start("Checking for skill updates");
+
+  if (!progress) {
+    return await check();
+  }
+
+  const buffered: Array<UiMessage> = [];
+  progress.start("Checking for skill updates");
 
   try {
-    return await check();
+    return await Ui.capture((message) => {
+      buffered.push(message);
+    }, check);
   } finally {
-    progress?.clear();
+    progress.clear();
+
+    for (const message of buffered) {
+      if (message.kind === "warning") {
+        Ui.warn(message.text);
+      } else {
+        Ui.info(message.text);
+      }
+    }
   }
 }
 
-async function warnOutdated({ scope, lock, skills }: SkillCheck, cache: SourceCache) {
+interface OutdatedReport {
+  scope: Scope;
+  failed: Array<DeclaredSkill>;
+  outdated: Array<DeclaredSkill>;
+}
+
+async function checkOutdated(
+  { scope, lock, skills }: SkillCheck,
+  cache: SourceCache
+): Promise<OutdatedReport> {
   const results = await Promise.allSettled(
     skills.map((skill) => checkUpstream(lock, skill, cache))
   );
@@ -423,6 +454,10 @@ async function warnOutdated({ scope, lock, skills }: SkillCheck, cache: SourceCa
     return result?.status === "fulfilled" && result.value;
   });
 
+  return { failed, outdated, scope };
+}
+
+function reportOutdated({ failed, outdated, scope }: OutdatedReport) {
   if (failed.length > 0 || outdated.length > 0) {
     Ui.noChanges("No installation changes");
   }

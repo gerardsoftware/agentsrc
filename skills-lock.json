@@ -1,30 +1,37 @@
 {
-  "version": 2,
   "skills": {
     "git-conventions": {
-      "source": "gerardbalaoro/skills",
-      "sourceType": "github",
+      "computedHash": "900414f0357906e90f9f8fe4604f5895bb3b04ea3ece0d144bfdc8e633a0ff1a",
       "skillPath": "skills/engineering/git-conventions/SKILL.md",
-      "computedHash": "900414f0357906e90f9f8fe4604f5895bb3b04ea3ece0d144bfdc8e633a0ff1a"
+      "source": "gerardbalaoro/skills",
+      "sourceType": "github"
     },
     "testing": {
-      "source": "gerardbalaoro/skills",
       "commit": "0f0e94ec7200e75697320e1228dac66c2bb96d02",
-      "sourceType": "github",
+      "computedHash": "1014c238816b228730d9d00f513e47d6b398c4adef063014616f94775049f365",
       "skillPath": "skills/engineering/testing/SKILL.md",
-      "computedHash": "1014c238816b228730d9d00f513e47d6b398c4adef063014616f94775049f365"
+      "source": "gerardbalaoro/skills",
+      "sourceType": "github"
     },
     "typescript-standards": {
-      "source": "gerardbalaoro/skills",
-      "sourceType": "github",
+      "computedHash": "7ae77140a8d918754e531251686e418805e3df1e6b6f603462b4463163a0c0dd",
       "skillPath": "skills/engineering/typescript-standards/SKILL.md",
-      "computedHash": "7ae77140a8d918754e531251686e418805e3df1e6b6f603462b4463163a0c0dd"
+      "source": "gerardbalaoro/skills",
+      "sourceType": "github"
+    },
+    "writing-changesets": {
+      "computedHash": "87fb68d7b37fb5f4037d87410a11652e561851b1f59c46b6ff5e6df516dc682e",
+      "skillPath": "skills/writing-changesets/SKILL.md",
+      "source": "changepress",
+      "sourceType": "node_modules",
+      "version": "0.2.0"
     },
     "writing-documentation": {
-      "source": "gerardbalaoro/skills",
-      "sourceType": "github",
+      "computedHash": "ce1d1f0a1045369d25ab38fbaa95ada9e7d8b300602884d4a8535adaa949aa75",
       "skillPath": "skills/engineering/writing-documentation/SKILL.md",
-      "computedHash": "ce1d1f0a1045369d25ab38fbaa95ada9e7d8b300602884d4a8535adaa949aa75"
+      "source": "gerardbalaoro/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

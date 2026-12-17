@@ -1,5 +1,23 @@
 # agentsrc
 
+## 0.9.1
+
+### Sync
+
+- **Skill update checks across repositories** — Arc now scopes GitHub update-check metadata budgets
+  per repository, falls back to a blobless Git tree listing when the GitHub API is rate-limited, and
+  clears the update-check spinner before printing warnings.
+  ([#36](https://github.com/gerardsoftware/agentsrc/pull/36))
+
+### Installation
+
+- **Windows executable icon** — The standalone Windows executables now show the refreshed Arc icon
+  in File Explorer. ([#38](https://github.com/gerardsoftware/agentsrc/pull/38))
+
+### Contributors
+
+[@gerardbalaoro](https://github.com/gerardbalaoro)
+
 ## 0.9.0
 
 ### Minor Changes
