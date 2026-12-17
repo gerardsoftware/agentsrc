@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { hashGitBlob, isExcludedName } from "#lock/hash.ts";
 import {
+  ContainerDepth,
+  SkippedDirs,
   isAgentSkillDir,
   normalizeSkillName,
   parseFrontmatter,
@@ -12,11 +14,13 @@ import {
 import { getOwnerRepo, isCommitSha } from "#skills/source.ts";
 import type { ParsedSource } from "#skills/source.ts";
 
-const RequestTimeoutMs = 2500;
+const RequestTimeoutMs = 2000;
 const MaxBlobs = 3;
-const MaxCandidateNames = 10;
+const MaxCandidateNames = 50;
+const MaxRepoRawFiles = 64;
 const MaxBlobBytes = 256 * 1024;
 const MaxTotalBytes = 512 * 1024;
+const MaxRepoRawBytes = 1024 * 1024;
 const ShaSchema = z.string().refine(isCommitSha);
 
 const TreeSchema = z.object({
@@ -35,21 +39,42 @@ const TreeSchema = z.object({
 
 type Entry = z.infer<typeof TreeSchema>["tree"][number];
 
-export type GitHubBlob = Pick<Entry, "sha" | "size">;
+export type GitHubTreeEntry = Entry;
+
+export type GitHubBlob = Pick<Entry, "sha" | "size"> & { path?: string };
 
 export type GitHubRequest = (url: string, options: RequestInit) => Promise<Response>;
 
+export type GitTreeReader = (
+  url: string,
+  ref: string | undefined
+) => Promise<Array<GitHubTreeEntry> | undefined>;
+
+interface RawBudget {
+  spent: number;
+  reserved: number;
+  files: Map<string, Promise<Buffer | undefined>>;
+  waiters: Array<() => void>;
+}
+
 /** Share listings by ref and immutable file downloads by SHA within a command. */
-export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest = fetch) {
+export function createGitHubLookup(
+  signal?: AbortSignal,
+  request: GitHubRequest = fetch,
+  readGitTree?: GitTreeReader
+) {
   const trees = new Map<string, Promise<ReturnType<typeof indexTree> | undefined>>();
   const blobs = new Map<string, Promise<Buffer | undefined>>();
-  const metadata = new Map<string, Promise<Buffer | undefined>>();
-  let bytes = 0;
-  let rateLimited = false;
+  const rawByRepo = new Map<string, RawBudget>();
+  let blobBytes = 0;
+  let apiRateLimited = false;
+  let rawRateLimited = false;
 
   async function get(url: string, accept: string) {
-    if (rateLimited || signal?.aborted) {
-      return;
+    const isRaw = url.startsWith("https://raw.githubusercontent.com/");
+
+    if ((isRaw ? rawRateLimited : apiRateLimited) || signal?.aborted) {
+      return { status: undefined };
     }
 
     const timeout = AbortSignal.timeout(RequestTimeoutMs);
@@ -60,65 +85,104 @@ export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest 
     });
 
     if (response.ok) {
-      return response;
+      return { response, status: response.status };
     }
 
     if (response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0") {
-      rateLimited = true;
+      if (isRaw) {
+        rawRateLimited = true;
+      } else {
+        apiRateLimited = true;
+      }
     }
 
     await response.body?.cancel();
+
+    return { status: response.status };
   }
 
-  async function readTree(url: string) {
-    try {
-      const response = await get(url, "application/vnd.github+json");
+  async function readTree(source: ParsedSource, ref: string | undefined, url: string) {
+    let status: number | undefined;
 
-      if (response) {
-        return indexTree(TreeSchema.parse(await response.json()).tree);
+    try {
+      const result = await get(url, "application/vnd.github+json");
+      status = result.status;
+
+      if (result.response) {
+        return indexTree(TreeSchema.parse(await result.response.json()).tree);
       }
     } catch {
-      // Unavailable or incomplete listings fall back to the normal Git fetch.
+      // Unavailable or incomplete listings fall back to a blobless Git tree or full fetch.
+    }
+
+    // A 404 means a private repo or missing ref, where raw metadata fetches would also fail.
+    if (readGitTree && status !== 404 && !signal?.aborted) {
+      try {
+        const entries = await readGitTree(source.url, ref);
+
+        if (entries) {
+          return indexTree(entries);
+        }
+      } catch {
+        // Fall back to a full Git fetch if the partial clone cannot run.
+      }
     }
   }
 
-  async function readBlob(url: string, sha: string, size: number) {
+  async function readBlob(
+    url: string,
+    sha: string,
+    maxBytes: number,
+    expectedSize?: number
+  ): Promise<{ content: Buffer | undefined; readBytes: number }> {
+    let total = 0;
+
     try {
-      const response = await get(url, "application/vnd.github.raw+json");
+      const { response } = await get(url, "application/vnd.github.raw+json");
 
       if (!response?.body) {
-        return;
+        return { content: undefined, readBytes: 0 };
       }
 
-      const content = Buffer.alloc(size);
-      let offset = 0;
+      const limit = expectedSize ?? maxBytes;
+      const declared = Number(response.headers.get("content-length"));
+      const isEncoded = response.headers.get("content-encoding") !== null;
 
+      // Skip the preliminary check when Content-Encoding is set: compressed small bodies can be larger.
+      if (!isEncoded && declared > limit) {
+        await response.body.cancel();
+
+        return { content: undefined, readBytes: 0 };
+      }
+
+      const chunks: Array<Uint8Array> = [];
       const body: ReadableStream<Uint8Array> = response.body;
 
       for await (const chunk of body) {
-        if (offset + chunk.length > size) {
-          return;
+        total += chunk.length;
+
+        if (total > limit) {
+          return { content: undefined, readBytes: total };
         }
 
-        content.set(chunk, offset);
-        offset += chunk.length;
+        chunks.push(chunk);
       }
 
-      if (offset === size && hashGitBlob(content) === sha) {
-        return content;
+      if (expectedSize !== undefined && total !== expectedSize) {
+        return { content: undefined, readBytes: total };
       }
+
+      const content = Buffer.concat(chunks, total);
+
+      return { content: hashGitBlob(content) === sha ? content : undefined, readBytes: total };
     } catch {
       // An unverified or interrupted download cannot settle a comparison.
+      return { content: undefined, readBytes: total };
     }
   }
 
-  function fetchBlob(repo: string, { sha, size }: GitHubBlob, rawPath?: string) {
-    const url = rawPath
-      ? `https://raw.githubusercontent.com/${repo}/${rawPath}`
-      : `https://api.github.com/repos/${repo}/git/blobs/${sha}`;
-
-    const cache = rawPath ? metadata : blobs;
-    const existing = cache.get(sha);
+  function fetchBlob(repo: string, { sha, size }: GitHubBlob) {
+    const existing = blobs.get(sha);
 
     if (existing) {
       return existing;
@@ -127,15 +191,115 @@ export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest 
     if (
       size === undefined ||
       size > MaxBlobBytes ||
-      cache.size >= (rawPath ? MaxCandidateNames : MaxBlobs) ||
-      bytes + size > MaxTotalBytes
+      blobs.size >= MaxBlobs ||
+      blobBytes + size > MaxTotalBytes
     ) {
       return;
     }
 
-    bytes += size;
-    const pending = readBlob(url, sha, size);
-    cache.set(sha, pending);
+    blobBytes += size;
+    const url = `https://api.github.com/repos/${repo}/git/blobs/${sha}`;
+
+    const pending = (async () => {
+      const { content } = await readBlob(url, sha, MaxBlobBytes, size);
+
+      return content;
+    })();
+
+    blobs.set(sha, pending);
+
+    return pending;
+  }
+
+  function fetchRaw(repo: string, revision: string, entry: Pick<Entry, "path" | "sha" | "size">) {
+    const { sha, size } = entry;
+
+    const budget: RawBudget = rawByRepo.get(repo) ?? {
+      files: new Map(),
+      reserved: 0,
+      spent: 0,
+      waiters: [],
+    };
+
+    rawByRepo.set(repo, budget);
+
+    const existing = budget.files.get(sha);
+
+    if (existing) {
+      return existing;
+    }
+
+    if (budget.files.size >= MaxRepoRawFiles) {
+      return;
+    }
+
+    const file = entry.path.split("/").map(encodeURIComponent).join("/");
+    const url = `https://raw.githubusercontent.com/${repo}/${revision}/${file}`;
+
+    if (size !== undefined) {
+      if (size > MaxBlobBytes || budget.spent + budget.reserved + size > MaxRepoRawBytes) {
+        return;
+      }
+
+      budget.spent += size;
+
+      const pending = (async () => {
+        const { content } = await readBlob(url, sha, MaxBlobBytes, size);
+
+        return content;
+      })();
+
+      budget.files.set(sha, pending);
+
+      return pending;
+    }
+
+    const pending = (async () => {
+      let reservation = 0;
+
+      while (true) {
+        if (signal?.aborted) {
+          return;
+        }
+
+        const remaining = MaxRepoRawBytes - budget.spent;
+
+        if (remaining <= 0) {
+          return;
+        }
+
+        const needed = Math.min(MaxBlobBytes, remaining);
+
+        if (budget.spent + budget.reserved + needed <= MaxRepoRawBytes) {
+          reservation = needed;
+          budget.reserved += reservation;
+          break;
+        }
+
+        // oxlint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+          budget.waiters.push(resolve);
+        });
+      }
+
+      let readBytes = 0;
+
+      try {
+        const result = await readBlob(url, sha, reservation);
+        readBytes = result.readBytes;
+
+        return result.content;
+      } finally {
+        budget.reserved -= reservation;
+        budget.spent += readBytes;
+
+        for (const wake of budget.waiters.splice(0)) {
+          wake();
+        }
+      }
+    })();
+
+    budget.files.set(sha, pending);
 
     return pending;
   }
@@ -154,7 +318,7 @@ export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest 
 
     const revision = encodeURIComponent(ref ?? "HEAD");
     const url = `https://api.github.com/repos/${repo}/git/trees/${revision}?recursive=1`;
-    const pending = trees.get(url) ?? readTree(url);
+    const pending = trees.get(url) ?? readTree(source, ref, url);
     trees.set(url, pending);
 
     const tree = await pending;
@@ -165,51 +329,59 @@ export function createGitHubLookup(signal?: AbortSignal, request: GitHubRequest 
     }
 
     const dir = path.posix.dirname(skillPath);
-    const candidates = competingSkills(tree.skills, source.subpath, dir);
+    const candidates = competingSkills(tree.skills, tree.submodules, source.subpath, dir);
 
     if (!candidates) {
       return;
     }
 
-    const matches = await Promise.all(
-      candidates.map(async (entry) => {
-        const file = entry.path.split("/").map(encodeURIComponent).join("/");
-        const name = readName(await fetchBlob(repo, entry, `${revision}/${file}`));
-
-        if (!name) {
-          return false;
-        }
-
-        return entry.path === skillPath
-          ? name.toLowerCase() === sourceName.toLowerCase()
-          : normalizeSkillName(name) !== normalizeSkillName(sourceName);
-      })
+    const attributeEntries = tree.attributes.filter((entry) =>
+      appliesToSkill(entry.path, dir, candidates)
     );
 
-    if (matches.includes(false)) {
+    const [matches, attributes] = await Promise.all([
+      Promise.all(
+        candidates.map(async (entry) => {
+          const name = readName(await fetchRaw(repo, revision, entry));
+
+          if (!name) {
+            return false;
+          }
+
+          return entry.path === skillPath
+            ? name.toLowerCase() === sourceName.toLowerCase()
+            : normalizeSkillName(name) !== normalizeSkillName(sourceName);
+        })
+      ),
+      Promise.all(attributeEntries.map((entry) => fetchRaw(repo, revision, entry))),
+    ]);
+
+    if (matches.includes(false) || attributes.some(hasTransformAttribute)) {
       return;
     }
 
-    for (const entry of tree.attributes) {
-      if (appliesToSkill(entry.path, dir, candidates)) {
-        // oxlint-disable-next-line no-await-in-loop
-        const content = await fetchBlob(repo, entry);
-
-        // LFS smudging is disabled by the clone command. Other filters can change bytes.
-        if (
-          !content ||
-          /\s(?:eol=crlf|ident|working-tree-encoding=|filter=(?!lfs(?:\s|$)))/iu.test(
-            content.toString()
-          ) ||
-          (process.platform === "win32" && /\s(?:text|crlf)(?:=|\s|$)/iu.test(content.toString()))
-        ) {
-          return;
-        }
-      }
-    }
-
-    return { ...folder, fetchBlob: (blob: GitHubBlob) => fetchBlob(repo, blob) };
+    return {
+      ...folder,
+      fetchBlob: (blob: GitHubBlob) =>
+        blob.path !== undefined && (blob.size === undefined || apiRateLimited)
+          ? fetchRaw(repo, revision, { ...blob, path: blob.path })
+          : fetchBlob(repo, blob),
+    };
   };
+}
+
+function hasTransformAttribute(content: Buffer | undefined) {
+  // LFS smudging is disabled by the clone command. Other filters can change bytes.
+  if (!content) {
+    return true;
+  }
+
+  const text = content.toString();
+
+  return (
+    /\s(?:eol=crlf|ident|working-tree-encoding=|filter=(?!lfs(?:\s|$)))/iu.test(text) ||
+    (process.platform === "win32" && /\s(?:text|crlf)(?:=|\s|$)/iu.test(text))
+  );
 }
 
 function appliesToSkill(file: string, dir: string, candidates: Array<Entry>) {
@@ -235,7 +407,12 @@ function readName(content: Buffer | undefined) {
 }
 
 /** Verify sibling names without assuming filesystem order. An exact name wins across containers. */
-function competingSkills(skills: Array<Entry>, subpath: string | undefined, dir: string) {
+function competingSkills(
+  skills: Array<Entry>,
+  submodules: Array<Entry>,
+  subpath: string | undefined,
+  dir: string
+) {
   const root = path.posix.join(subpath?.replaceAll("\\", "/") ?? "", ".");
   const candidates: Array<Entry> = [];
 
@@ -245,7 +422,33 @@ function competingSkills(skills: Array<Entry>, subpath: string | undefined, dir:
 
   const primary = path.posix.join(root, "skills");
   const parent = path.posix.dirname(dir);
+  const inPrimary = isPrimarySkillDir(dir, primary);
   let needsExactName = false;
+
+  for (const entry of submodules) {
+    const sub = entry.path;
+
+    if (root !== "." && sub !== root && !sub.startsWith(`${root}/`)) {
+      continue;
+    }
+
+    if (
+      sub === root ||
+      sub === primary ||
+      dir.startsWith(`${sub}/`) ||
+      path.posix.dirname(sub) === root ||
+      sub.startsWith(`${primary}/`)
+    ) {
+      return;
+    }
+
+    if (parent === root || inPrimary) {
+      needsExactName = true;
+      continue;
+    }
+
+    return;
+  }
 
   for (const entry of skills) {
     const candidate = path.posix.dirname(entry.path);
@@ -265,16 +468,12 @@ function competingSkills(skills: Array<Entry>, subpath: string | undefined, dir:
       return;
     }
 
-    if (parent === root || (parent === primary && !candidate.startsWith(`${primary}/`))) {
+    if (parent === root || (inPrimary && !candidate.startsWith(`${primary}/`))) {
       needsExactName = true;
       continue;
     }
 
-    if (
-      !dir.startsWith(`${primary}/`) ||
-      entry.mode === "120000" ||
-      candidates.length >= MaxCandidateNames
-    ) {
+    if (!inPrimary || entry.mode === "120000" || candidates.length >= MaxCandidateNames) {
       return;
     }
 
@@ -284,7 +483,7 @@ function competingSkills(skills: Array<Entry>, subpath: string | undefined, dir:
   if (needsExactName) {
     const locked = skills.find((entry) => path.posix.dirname(entry.path) === dir);
 
-    if (!locked) {
+    if (!locked || candidates.length >= MaxCandidateNames) {
       return;
     }
 
@@ -292,6 +491,18 @@ function competingSkills(skills: Array<Entry>, subpath: string | undefined, dir:
   }
 
   return candidates;
+}
+
+function isPrimarySkillDir(dir: string, primary: string) {
+  if (!dir.startsWith(`${primary}/`)) {
+    return false;
+  }
+
+  const parts = dir.slice(primary.length + 1).split("/");
+
+  return (
+    parts.length <= ContainerDepth && parts.slice(0, -1).every((part) => !SkippedDirs.has(part))
+  );
 }
 
 function indexTree(entries: Array<Entry>) {
@@ -310,6 +521,7 @@ function indexTree(entries: Array<Entry>) {
   }
 
   const skills = entries.filter((entry) => folders.has(entry.path));
+  const submodules = entries.filter((entry) => entry.type === "commit");
 
   const attributes = entries.filter(
     (entry) => path.posix.basename(entry.path) === ".gitattributes"
@@ -363,5 +575,5 @@ function indexTree(entries: Array<Entry>) {
     }
   }
 
-  return { folders, skills, attributes };
+  return { folders, skills, submodules, attributes };
 }

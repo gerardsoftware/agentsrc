@@ -11,7 +11,7 @@ import { displayPath } from "#ledger.ts";
 import { isInside } from "#lock/hash.ts";
 import { parseFrontmatter } from "#skills/discover.ts";
 import { createGitHubLookup } from "#skills/github.ts";
-import type { GitHubRequest } from "#skills/github.ts";
+import type { GitHubRequest, GitHubTreeEntry, GitTreeReader } from "#skills/github.ts";
 import { getOwnerRepo, isCommitSha, isGitHubHost } from "#skills/source.ts";
 import type { ParsedSource } from "#skills/source.ts";
 import { Ui } from "#ui.ts";
@@ -61,9 +61,18 @@ export async function fetchSource(
 }
 
 /** Fetches each source and ref once per command, and removes every fetch at the end. */
-export function createSourceCache(signal?: AbortSignal, request?: GitHubRequest) {
+export function createSourceCache(
+  signal?: AbortSignal,
+  request?: GitHubRequest,
+  gitTree?: GitTreeReader
+) {
   const fetches = new Map<string, Promise<FetchedSource>>();
-  const lookup = createGitHubLookup(signal, request);
+
+  const treeReader =
+    gitTree ??
+    (request ? undefined : (url: string, ref: string | undefined) => readGitTree(url, ref, signal));
+
+  const lookup = createGitHubLookup(signal, request, treeReader);
   let config: Promise<[GitResult, GitResult]> | undefined;
 
   return {
@@ -249,6 +258,95 @@ export async function getCheckoutCommit(dir: string) {
   }
 
   return result.stdout.trim();
+}
+
+/** Lists a repository's tree without downloading blobs, used when the GitHub API cannot supply one. */
+async function readGitTree(
+  url: string,
+  ref: string | undefined,
+  signal?: AbortSignal
+): Promise<Array<GitHubTreeEntry> | undefined> {
+  if (/^ext::/iu.test(url)) {
+    return;
+  }
+
+  const dir = await mkdtemp(path.join(tmpdir(), "agentsrc-tree-"));
+
+  try {
+    const branch = ref === undefined ? [] : ["--branch", ref];
+
+    const args = [
+      "clone",
+      "--quiet",
+      "--depth",
+      "1",
+      "--filter=blob:none",
+      "--no-checkout",
+      ...branch,
+      "--",
+    ];
+
+    const cloned = await git([...args, url, dir], signal);
+    const sshUrl = getGitHubSshUrl(url);
+    const canRetryOverSsh = !cloned.isOk && isAuthFailure(cloned.output) && sshUrl !== undefined;
+
+    let result = cloned;
+
+    if (canRetryOverSsh) {
+      await resetDir(dir);
+      result = await git([...args, sshUrl, dir], signal);
+    }
+
+    if (!result.isOk) {
+      return;
+    }
+
+    const listed = await git(
+      ["-C", dir, "ls-tree", "-r", "-t", "--full-tree", "-z", "HEAD"],
+      signal
+    );
+
+    if (!listed.isOk) {
+      return;
+    }
+
+    return parseGitTree(listed.stdout);
+  } finally {
+    await rm(dir, { force: true, maxRetries: 3, recursive: true });
+  }
+}
+
+export function parseGitTree(stdout: string): Array<GitHubTreeEntry> | undefined {
+  const entries: Array<GitHubTreeEntry> = [];
+
+  for (const record of stdout.split("\0")) {
+    if (record === "") {
+      continue;
+    }
+
+    const tab = record.indexOf("\t");
+
+    if (tab === -1) {
+      return;
+    }
+
+    const [mode, type, sha] = record.slice(0, tab).split(" ");
+    const filePath = record.slice(tab + 1);
+
+    if (
+      !mode ||
+      (type !== "tree" && type !== "blob" && type !== "commit") ||
+      !sha ||
+      !isCommitSha(sha) ||
+      filePath === ""
+    ) {
+      return;
+    }
+
+    entries.push({ mode, path: filePath, sha, type });
+  }
+
+  return entries;
 }
 
 async function git(args: Array<string>, signal?: AbortSignal): Promise<GitResult> {

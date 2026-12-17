@@ -28,9 +28,9 @@ export interface DiscoveredSkill {
 }
 
 const MaxNameLength = 255;
-const SkippedDirs = new Set(["node_modules", ".git", "dist", "build", "__pycache__"]);
+export const SkippedDirs = new Set(["node_modules", ".git", "dist", "build", "__pycache__"]);
 const RootDepth = 1;
-const ContainerDepth = 3;
+export const ContainerDepth = 3;
 const FallbackDepth = 5;
 
 /**

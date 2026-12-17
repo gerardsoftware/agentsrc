@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 
 import { createSkillsLock, serializeSkillsLock } from "#lock/skills-lock.ts";
 import { checkUpstream, prepareSkills } from "#skills/apply.ts";
-import { createSourceCache } from "#skills/fetch.ts";
+import { createSourceCache, parseGitTree } from "#skills/fetch.ts";
+import type { GitTreeReader } from "#skills/github.ts";
 import { declareSkills, planSkills } from "#skills/plan.ts";
 import type { DeclaredSkill, SkillAction } from "#skills/plan.ts";
 import { compareProject, fingerprintProject } from "#skills/project-check.ts";
@@ -38,30 +40,34 @@ const Tree = {
   ],
 };
 
-async function fixture(response: (url: string) => Response) {
+async function fixture(response: (url: string) => Response, gitTree?: GitTreeReader) {
   const root = await createTempDir();
   const lock = createSkillsLock({ kind: "global", root });
   const requests: Array<string> = [];
   const metadata: Array<string> = [];
   const clones: Array<string | undefined> = [];
 
-  const cache = createSourceCache(undefined, (url) => {
-    if (url.startsWith("https://raw.githubusercontent.com/")) {
-      metadata.push(url);
+  const cache = createSourceCache(
+    undefined,
+    (url) => {
+      if (url.startsWith("https://raw.githubusercontent.com/")) {
+        metadata.push(url);
 
-      if (url.endsWith("/skills/alpha/SKILL.md")) {
-        return Promise.resolve(new Response(Alpha));
+        if (url.endsWith("/skills/alpha/SKILL.md")) {
+          return Promise.resolve(new Response(Alpha));
+        }
+
+        if (url.endsWith("/skills/beta/SKILL.md")) {
+          return Promise.resolve(new Response("---\nname: beta\ndescription: Beta\n---\n"));
+        }
+      } else {
+        requests.push(url);
       }
 
-      if (url.endsWith("/skills/beta/SKILL.md")) {
-        return Promise.resolve(new Response("---\nname: beta\ndescription: Beta\n---\n"));
-      }
-    } else {
-      requests.push(url);
-    }
-
-    return Promise.resolve(response(url));
-  });
+      return Promise.resolve(response(url));
+    },
+    gitTree
+  );
 
   await writeFiles(root, {
     "skills/alpha/SKILL.md": Alpha,
@@ -436,7 +442,7 @@ test("a malformed downloaded skill falls back to discovery", async () => {
 
 test.each([
   ["per-file size", [262_145], 0],
-  ["total size", [262_144, 262_144], 1],
+  ["total size", [262_144, 262_144, 1], 2],
   ["request count", [1, 1, 1, 1], 3],
 ] as const)(
   "ambiguous downloads respect the %s limit across skills",
@@ -654,3 +660,308 @@ test.each(["skills/sibling/SKILL.md", ".agents/skills/alpha-tool/SKILL.md"])(
     expect(clones).toHaveLength(2);
   }
 );
+
+function gitBlobSha(content: string) {
+  return createHash("sha1")
+    .update(`blob ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest("hex");
+}
+
+test("checks multiple multi-skill repositories and .gitattributes without falling back to Git", async () => {
+  const attributes = "*.mp4 filter=lfs diff=lfs merge=lfs -text\n";
+  const attributesSha = gitBlobSha(attributes);
+
+  const buildRepo = (repo: string, count: number) => {
+    const files = new Map<string, string>([[".gitattributes", attributes]]);
+    const tree: Array<{
+      path: string;
+      type: "tree" | "blob";
+      mode: string;
+      sha: string;
+      size?: number;
+    }> = [
+      {
+        path: ".gitattributes",
+        type: "blob",
+        mode: "100644",
+        sha: attributesSha,
+        size: Buffer.byteLength(attributes),
+      },
+    ];
+
+    for (let index = 0; index < count; index += 1) {
+      const name = `skill-${index}`;
+      const content = `---\nname: ${name}\ndescription: Skill ${index} in ${repo}\n---\n`;
+      const path = `skills/${name}/SKILL.md`;
+      files.set(path, content);
+      tree.push(
+        { path: `skills/${name}`, type: "tree", mode: "040000", sha: Original },
+        {
+          path,
+          type: "blob",
+          mode: "100644",
+          sha: gitBlobSha(content),
+          size: Buffer.byteLength(content),
+        }
+      );
+    }
+
+    return { files, tree: { sha: Changed, truncated: false, tree } };
+  };
+
+  const repos = new Map([
+    ["org/first", buildRepo("org/first", 12)],
+    ["org/second", buildRepo("org/second", 12)],
+  ]);
+
+  const { cache, clones, declare, lock, requests } = await fixture((url) => {
+    const treeMatch =
+      /^https:\/\/api\.github\.com\/repos\/(?<repo>[^/]+\/[^/]+)\/git\/trees\//u.exec(url);
+
+    if (treeMatch?.groups?.repo) {
+      const data = repos.get(treeMatch.groups.repo);
+
+      if (data) {
+        return Response.json(data.tree);
+      }
+    }
+
+    const rawMatch =
+      /^https:\/\/raw\.githubusercontent\.com\/(?<repo>[^/]+\/[^/]+)\/HEAD\/(?<path>.+)$/u.exec(
+        url
+      );
+
+    if (rawMatch?.groups?.repo && rawMatch.groups.path) {
+      const content = repos.get(rawMatch.groups.repo)?.files.get(rawMatch.groups.path);
+
+      if (content !== undefined) {
+        return new Response(content);
+      }
+    }
+
+    return new Response("", { status: 404 });
+  });
+
+  const skills = ["org/first", "org/second"].flatMap((repo) =>
+    ["skill-0", "skill-11"].map((name) => {
+      const key = `${repo.split("/")[1]}-${name}`;
+      const skill = declare(key);
+      const locked = lock.skills[key];
+
+      if (!locked) {
+        throw new Error(`Missing lock entry for ${key}`);
+      }
+
+      locked.source = repo;
+      locked.skillPath = `skills/${name}/SKILL.md`;
+      locked.skillName = name;
+
+      return {
+        ...skill,
+        entry: { source: repo },
+        source: { type: "github" as const, url: `https://github.com/${repo}.git` },
+        sourceName: name,
+      };
+    })
+  );
+
+  expect(await Promise.all(skills.map((skill) => checkUpstream(lock, skill, cache)))).toEqual([
+    false,
+    false,
+    false,
+    false,
+  ]);
+  expect(clones).toHaveLength(0);
+  expect(requests).toEqual([
+    "https://api.github.com/repos/org/first/git/trees/HEAD?recursive=1",
+    "https://api.github.com/repos/org/second/git/trees/HEAD?recursive=1",
+  ]);
+});
+
+test("nested skills under skills/ ignore agent copies when the locked name is exact", async () => {
+  const lockedPath = "skills/engineering/alpha/SKILL.md";
+  const agentPath = ".agents/skills/other/SKILL.md";
+  const other = "---\nname: other\ndescription: Other\n---\n";
+
+  const tree = {
+    sha: Changed,
+    truncated: false,
+    tree: [
+      { path: "skills/engineering/alpha", type: "tree", mode: "040000", sha: Original },
+      {
+        path: lockedPath,
+        type: "blob",
+        mode: "100644",
+        sha: gitBlobSha(Alpha),
+        size: Buffer.byteLength(Alpha),
+      },
+      { path: ".agents/skills/other", type: "tree", mode: "040000", sha: Changed },
+      {
+        path: agentPath,
+        type: "blob",
+        mode: "100644",
+        sha: gitBlobSha(other),
+        size: Buffer.byteLength(other),
+      },
+    ],
+  };
+
+  const { cache, clones, declare, lock, metadata } = await fixture((url) =>
+    url.includes("/trees/")
+      ? Response.json(tree)
+      : new Response(url.endsWith(`/${lockedPath}`) ? Alpha : other)
+  );
+
+  const skill = declare("alpha");
+  const locked = lock.skills.alpha;
+
+  if (!locked) {
+    throw new Error("Missing alpha lock");
+  }
+
+  locked.skillPath = lockedPath;
+
+  expect(await checkUpstream(lock, skill, cache)).toBe(false);
+  expect(clones).toHaveLength(0);
+  expect(metadata).toEqual([`https://raw.githubusercontent.com/org/repo/HEAD/${lockedPath}`]);
+});
+
+test("falls back to a blobless Git tree listing when the GitHub API is rate limited", async () => {
+  const gitTrees: Array<string> = [];
+  const lsTree = [
+    `040000 tree ${Original}\tskills/alpha`,
+    `100644 blob ${gitBlobSha(Alpha)}\tskills/alpha/SKILL.md`,
+    `040000 tree ${Changed}\tskills/beta`,
+    `100644 blob ${gitBlobSha("---\nname: beta\ndescription: Beta\n---\n")}\tskills/beta/SKILL.md`,
+    "",
+  ].join("\0");
+
+  const { cache, clones, declare, lock, metadata, requests } = await fixture(
+    () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+    (url) => {
+      gitTrees.push(url);
+
+      return Promise.resolve(parseGitTree(lsTree));
+    }
+  );
+
+  const skills = [declare("alpha"), declare("beta")];
+  expect(await Promise.all(skills.map((skill) => checkUpstream(lock, skill, cache)))).toEqual([
+    false,
+    true,
+  ]);
+  expect(requests).toEqual(["https://api.github.com/repos/org/repo/git/trees/HEAD?recursive=1"]);
+  expect(gitTrees).toEqual(["https://github.com/org/repo.git"]);
+  expect(metadata).toHaveLength(2);
+  expect(clones).toHaveLength(0);
+});
+
+test("skips blobless Git tree fallback on 404 and recovers if the tree reader throws", async () => {
+  const gitTrees: Array<string> = [];
+
+  const notFound = await fixture(
+    () => new Response("", { status: 404 }),
+    (url) => {
+      gitTrees.push(url);
+
+      return Promise.resolve([]);
+    }
+  );
+
+  expect(await checkUpstream(notFound.lock, notFound.declare("alpha"), notFound.cache)).toBe(false);
+  expect(gitTrees).toEqual([]);
+  expect(notFound.clones).toHaveLength(1);
+
+  const throwing = await fixture(
+    () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+    () => Promise.reject(new Error("mkdtemp failed"))
+  );
+
+  expect(await checkUpstream(throwing.lock, throwing.declare("alpha"), throwing.cache)).toBe(false);
+  expect(throwing.clones).toHaveLength(1);
+});
+
+test("compressed small responses pass verification even when Content-Length exceeds blob size", async () => {
+  const { cache, clones, declare, lock } = await fixture((url) =>
+    url.includes("/trees/") ? Response.json(Tree) : new Response("", { status: 404 })
+  );
+
+  const encoded = createSourceCache(undefined, (url) => {
+    if (url.includes("/trees/")) {
+      return Promise.resolve(Response.json(Tree));
+    }
+
+    const body = url.endsWith("/skills/alpha/SKILL.md")
+      ? Alpha
+      : "---\nname: beta\ndescription: Beta\n---\n";
+
+    return Promise.resolve(
+      new Response(body, {
+        headers: {
+          "content-encoding": "gzip",
+          "content-length": String(Buffer.byteLength(body) + 20),
+        },
+      })
+    );
+  });
+
+  encoded.fetch = cache.fetch;
+  expect(await checkUpstream(lock, declare("alpha"), encoded)).toBe(false);
+  expect(clones).toHaveLength(0);
+});
+
+test("root and skills/ submodules fall back to Git verification", async () => {
+  const tree = {
+    ...Tree,
+    tree: [...Tree.tree, { path: "vendor", type: "commit", mode: "160000", sha: Changed }],
+  };
+
+  const { cache, clones, declare, lock } = await fixture(() => Response.json(tree));
+  expect(await checkUpstream(lock, declare("alpha"), cache)).toBe(false);
+  expect(clones).toHaveLength(1);
+});
+
+test("ambiguous project comparisons resolve via raw downloads after a rate-limited Git tree fallback", async () => {
+  const edited = "---\nname: alpha\ndescription: Alpha!\n---\n";
+  const lsTree = [
+    `040000 tree ${Changed}\tskills/alpha`,
+    `100644 blob ${gitBlobSha(edited)}\tskills/alpha/SKILL.md`,
+    "",
+  ].join("\0");
+
+  const { cache, clones, metadata, requests } = await fixture(
+    (url) =>
+      url.startsWith("https://raw.githubusercontent.com/")
+        ? new Response(edited)
+        : new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+    () => Promise.resolve(parseGitTree(lsTree))
+  );
+
+  // Override fixture's hardcoded alpha body so raw returns the edited SKILL.md.
+  const rawOnly = createSourceCache(
+    undefined,
+    (url) => {
+      if (url.startsWith("https://raw.githubusercontent.com/")) {
+        metadata.push(url);
+
+        return Promise.resolve(new Response(edited));
+      }
+
+      requests.push(url);
+
+      return Promise.resolve(
+        new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } })
+      );
+    },
+    () => Promise.resolve(parseGitTree(lsTree))
+  );
+
+  rawOnly.fetch = cache.fetch;
+  expect(await checkProjectSkill(rawOnly)).toBe(true);
+  expect(clones).toHaveLength(0);
+  expect(requests).toEqual(["https://api.github.com/repos/org/repo/git/trees/HEAD?recursive=1"]);
+  expect(metadata).toEqual([
+    "https://raw.githubusercontent.com/org/repo/HEAD/skills/alpha/SKILL.md",
+  ]);
+});
