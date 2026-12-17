@@ -5,6 +5,7 @@ node_modules
 out
 dist
 release
+/.changepress-release/
 *.tgz
 
 # code coverage

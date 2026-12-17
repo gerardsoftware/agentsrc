@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/changepress/config.schema.json",
+  "categories": [
+    "Skills",
+    "MCP Servers",
+    "Agents",
+    "Sync",
+    "Usage",
+    "CLI",
+    "Configuration",
+    "Installation"
+  ],
+  "outputs": [{ "type": "changelog" }]
+}
