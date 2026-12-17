@@ -1,6 +1,6 @@
 {
   "name": "agentsrc",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "A tool to sync your agent skills and MCP servers across harnesses",
   "license": "AGPL-3.0",
   "repository": {
