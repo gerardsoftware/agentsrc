@@ -65,85 +65,75 @@ export const ServerCommandArg = defineArg("command", {
   description: "Local executable and its arguments",
 });
 
-export function createAddCommand(hasSeparator: boolean) {
-  return defineCommand(
-    "add",
-    {
-      description: "Add an MCP server to the manifest and install it",
-      sections: [
-        {
-          body: [
-            "arc mcp add npm:@upstash/context7-mcp",
-            "arc mcp add https://mcp.example.com/mcp --name remote-tools",
-            "arc mcp add local-tools -- node ./server.js",
-            "arc mcp add --local https://mcp.example.com/mcp --name my-tools",
-            "",
-            "The npm: prefix is optional.",
-            "For a local command, put arc options before -- and command arguments after the executable.",
-            "Run arc mcp add without a source to enter server details in a terminal.",
-          ].join("\n"),
-          title: "Examples",
-        },
-      ],
-      usage: [
-        "arc mcp add [options]",
-        "arc mcp add <npm-package> [options]",
-        "arc mcp add <url> [options]",
-        "arc mcp add <name> [options] -- <command> [args...]",
-      ].join("\n  "),
-    },
-    (command) =>
-      command
-        .args({
-          description: "An npm package, an HTTP(S) URL, or a local server name",
-          name: "spec",
-          type: "string",
-        })
-        .args(ServerCommandArg)
-        .flags({
-          ...CommonFlagDefs,
-          ...MutationFlagDefs,
-          ...LocalFlagDef,
-          ...ForceFlagDef,
-          ...AddServerFlagDefs,
-        })
-        .action(async ({ args, flags, signal }) => {
-          startMutation(flags);
-          const { spec, command: commandArgs } = resolveAddInput(
-            args.spec,
-            args.command,
-            hasSeparator
-          );
-          const request = toAddRequest(spec, commandArgs ?? [], flags);
+export const AddCommand = defineCommand(
+  "add",
+  {
+    description: "Add an MCP server to the manifest and install it",
+    sections: [
+      {
+        body: [
+          "arc mcp add npm:@upstash/context7-mcp",
+          "arc mcp add https://mcp.example.com/mcp --name remote-tools",
+          "arc mcp add local-tools -- node ./server.js",
+          "arc mcp add --local https://mcp.example.com/mcp --name my-tools",
+          "",
+          "The npm: prefix is optional.",
+          "For a local command, put arc options before -- and command arguments after the executable.",
+          "Run arc mcp add without a source to enter server details in a terminal.",
+        ].join("\n"),
+        title: "Examples",
+      },
+    ],
+    usage: [
+      "arc mcp add [options]",
+      "arc mcp add <npm-package> [options]",
+      "arc mcp add <url> [options]",
+      "arc mcp add <name> [options] -- <command> [args...]",
+    ].join("\n  "),
+  },
+  (command) =>
+    command
+      .args({
+        description: "An npm package, an HTTP(S) URL, or a local server name",
+        name: "spec",
+        type: "string",
+      })
+      .args(ServerCommandArg)
+      .flags({
+        ...CommonFlagDefs,
+        ...MutationFlagDefs,
+        ...LocalFlagDef,
+        ...ForceFlagDef,
+        ...AddServerFlagDefs,
+      })
+      .action(async ({ args, flags, signal }) => {
+        startMutation(flags);
+        const { spec, command: commandArgs } = resolveAddInput(args.spec, args.command);
+        const request = toAddRequest(spec, commandArgs ?? [], flags);
 
-          const server = await completeAddRequest(request, {
-            canPrompt: !flags.yes && Ui.isInteractive(),
-            isCommand: commandArgs !== undefined,
-            signal,
-          });
+        const server = await completeAddRequest(request, {
+          canPrompt: !flags.yes && Ui.isInteractive(),
+          isCommand: commandArgs !== undefined,
+          signal,
+        });
 
-          if (server === null) {
-            Ui.info("MCP add canceled.");
+        if (server === null) {
+          Ui.info("MCP add canceled.");
 
-            return;
-          }
+          return;
+        }
 
-          const workspace = await openWorkspace(flags);
-          await addServer(workspace, server, { force: flags.force ?? false });
-        })
-  );
-}
+        const workspace = await openWorkspace(flags);
+        await addServer(workspace, server, { force: flags.force ?? false });
+      })
+);
 
-export function resolveAddInput(
-  spec: string | undefined,
-  command: Array<string>,
-  hasSeparator: boolean
-) {
+export function resolveAddInput(spec: string | undefined, command: Array<string> | undefined) {
   // A single explicit URL or npm: source can go on either side of `--`.
-  const source = spec ?? command[0] ?? "";
-  const singleSource = spec === undefined ? command.length === 1 : command.length === 0;
+  const source = spec ?? command?.[0] ?? "";
+  const singleSource = spec === undefined ? command?.length === 1 : command?.length === 0;
 
-  if (!hasSeparator || (singleSource && hasServerSourcePrefix(source))) {
+  if (singleSource && hasServerSourcePrefix(source)) {
     return { spec: source, command: undefined };
   }
 

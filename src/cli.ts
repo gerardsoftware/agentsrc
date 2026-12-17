@@ -3,7 +3,7 @@ import { didYouMean, help, version } from "crustjs/extensions";
 
 import { GuideCommand } from "#commands/guide.ts";
 import { InitCommand } from "#commands/init.ts";
-import { createMcpCommand } from "#commands/mcp/index.ts";
+import { McpCommand } from "#commands/mcp/index.ts";
 import { SkillsCommand } from "#commands/skills/index.ts";
 import { SyncCommand } from "#commands/sync.ts";
 import { UsageCommand } from "#commands/usage.ts";
@@ -53,21 +53,12 @@ const ReportErrors = defineExtension("agentsrc:errors").onError(
   }
 );
 
-export function createApp(argv: Array<string>) {
-  return new Crust("arc", {
-    description: "Install agent skills and MCP servers from one manifest into every AI harness",
-    version: packageJson.version,
-  })
-    .extend(ReportErrors, help(), version(), didYouMean())
-    .add(
-      InitCommand,
-      SyncCommand,
-      SkillsCommand,
-      createMcpCommand(argv),
-      UsageCommand,
-      GuideCommand
-    );
-}
+export const App = new Crust("arc", {
+  description: "Install agent skills and MCP servers from one manifest into every AI harness",
+  version: packageJson.version,
+})
+  .extend(ReportErrors, help(), version(), didYouMean())
+  .add(InitCommand, SyncCommand, SkillsCommand, McpCommand, UsageCommand, GuideCommand);
 
 /** Even unknown commands and groups without these flags report JSON. Ignore server arguments. */
 function hasFlag(argv: ReadonlyArray<string>, name: string) {

@@ -2,6 +2,10 @@
 "agentsrc": patch
 ---
 
+## CLI
+
+### Command help and argument parsing
+
 Arc now suggests corrections for misspelled flags and shows aliases and repeatable options in
 command help. Existing `--no-` flags still work even when help lists only the positive form.
 
