@@ -6,6 +6,7 @@ out
 dist
 release
 /.changepress-release/
+/.icon-studio-cache.json
 *.tgz
 
 # code coverage

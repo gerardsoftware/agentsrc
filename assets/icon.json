@@ -1,0 +1,81 @@
+{
+  "$version": 1,
+  "output": {
+    "dir": "..",
+    "exports": [
+      {
+        "file": "assets/icon.svg",
+        "size": 512
+      },
+      {
+        "file": "assets/logo.svg",
+        "size": 512,
+        "variant": "logo"
+      }
+    ],
+    "targets": {
+      "windows": "assets"
+    }
+  },
+  "name": "agentsrc",
+  "variables": {
+    "Ink": "#1F1F1F",
+    "Ink-70": "#626262",
+    "Ink-20": "#D2D2D2",
+    "Ink-5": "#EEEEEE"
+  },
+  "background": {
+    "fill": "$Ink"
+  },
+  "layers": [
+    {
+      "type": "path",
+      "viewBox": [0, 0, 48, 48],
+      "paint": {
+        "fill": "black"
+      },
+      "d": "M48 0V48H0V16H16V32H32V16H16V0H48Z",
+      "id": "16f08941-ff4d-4a4e-a348-cf97e3042986",
+      "name": "Logo",
+      "scale": 56.569,
+      "y": 0,
+      "styles": {
+        "0": "$Ink-5"
+      },
+      "effects": {
+        "glass": {
+          "enabled": true,
+          "specular": true,
+          "specularIntensity": 94
+        }
+      }
+    }
+  ],
+  "variants": {
+    "logo": {
+      "name": "Logo",
+      "background": {
+        "fill": "#00000000"
+      },
+      "layers": {
+        "16f08941-ff4d-4a4e-a348-cf97e3042986": {
+          "styles": {
+            "0": "$Ink"
+          },
+          "scale": 100,
+          "x": 0,
+          "y": 0,
+          "effects": {
+            "glass": false
+          }
+        }
+      }
+    }
+  },
+  "foreground": "16f08941-ff4d-4a4e-a348-cf97e3042986",
+  "targets": {
+    "windows": {
+      "enabled": true
+    }
+  }
+}
