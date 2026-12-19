@@ -1,5 +1,5 @@
 import { defineArg, defineCommand } from "crustjs";
-import type { FlagsDef } from "crustjs";
+import type { FlagsDef, InferFlags } from "crustjs";
 
 import {
   CommonFlagDefs,
@@ -36,18 +36,11 @@ export const AddServerFlagDefs = {
   },
 } as const satisfies FlagsDef;
 
-interface AddServerFlags {
-  env: Array<string> | undefined;
-  header: Array<string> | undefined;
-  name: string | undefined;
-  transport: "http" | "sse" | undefined;
-}
-
 /** Builds the request of `mcp add <spec>` and of `mcp install <spec>`. */
 export function toAddRequest(
   spec: string,
   command: Array<string>,
-  flags: AddServerFlags
+  flags: InferFlags<typeof AddServerFlagDefs>
 ): AddRequest {
   return {
     command,
@@ -131,9 +124,9 @@ export const AddCommand = defineCommand(
 export function resolveAddInput(spec: string | undefined, command: Array<string> | undefined) {
   // A single explicit URL or npm: source can go on either side of `--`.
   const source = spec ?? command?.[0] ?? "";
-  const singleSource = spec === undefined ? command?.length === 1 : command?.length === 0;
+  const hasSingleSource = spec === undefined ? command?.length === 1 : command?.length === 0;
 
-  if (singleSource && hasServerSourcePrefix(source)) {
+  if (hasSingleSource && hasServerSourcePrefix(source)) {
     return { spec: source, command: undefined };
   }
 
