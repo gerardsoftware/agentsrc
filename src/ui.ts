@@ -6,6 +6,7 @@ import { isCancel, multiselect, select, spinner, text } from "@clack/prompts";
 import type { TextOptions } from "@clack/prompts";
 import stringWidth from "string-width";
 
+import { PromptCancelledError } from "#errors.ts";
 import { describeChangeLine, describeInherited, describeUpToDate, groupChanges } from "#ledger.ts";
 import type { Change, ChangeBox } from "#ledger.ts";
 import type { ConfigValue } from "#util/config-value.ts";
@@ -469,7 +470,7 @@ export const Ui = {
     );
 
     if (isCancel(result)) {
-      throw new DOMException("Prompt was cancelled.", "AbortError");
+      throw new PromptCancelledError("Prompt was cancelled.");
     }
 
     return result;

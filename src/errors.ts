@@ -6,6 +6,12 @@ export class UsageError extends Error {
   readonly exitCode = 2;
 }
 
+/** Crust skips error reporting for AbortError. A cancelled prompt still needs a message. */
+export class PromptCancelledError extends Error {
+  override name = "PromptCancelledError";
+  readonly exitCode = 130;
+}
+
 /** A valid request that could not be completed. The CLI exits with code 1. */
 export class OperationError extends Error {
   override name = "OperationError";
