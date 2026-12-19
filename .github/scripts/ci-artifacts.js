@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 // Keep these names aligned with the native matrix in check.yml.
-const Platforms = [
+export const Platforms = [
   "linux-x64",
   "linux-arm64",
   "macos-x64",

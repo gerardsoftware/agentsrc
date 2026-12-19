@@ -11,6 +11,11 @@ permissions:
   actions: read
 jobs:
   check:
+    # Allow the reusable workflow to declare PR writes. The report job skips releases.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
     name: Check
     uses: ./.github/workflows/check.yml
   publish:
