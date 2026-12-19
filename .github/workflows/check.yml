@@ -77,6 +77,14 @@ jobs:
       - run: bun run turbo run test -- --timeout 15000
       - run: bun run turbo run build
       - run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: npm-package
+          path: agentsrc-*.tgz
+          overwrite: true
+          retention-days: 7
       - name: Record the tested merge commit
         if: github.event_name == 'pull_request'
         id: snapshot
@@ -168,7 +176,7 @@ jobs:
             release/*.sha256
           if-no-files-found: error
   sizes:
-    name: Binary size
+    name: Build size
     if: github.event_name == 'pull_request'
     needs: native
     timeout-minutes: 5
@@ -187,9 +195,16 @@ jobs:
           pattern: binary-*
           path: ${{ runner.temp }}/candidate
           merge-multiple: true
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/candidate
       - name: Compare with the latest stable release
         uses: actions/github-script@v9.0.0
         with:
           script: |
-            const { reportSizes } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/binary-size.js`);
+            const { reportSizes } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/build-size.js`);
             await reportSizes({ github, context, core });
