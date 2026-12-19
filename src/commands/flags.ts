@@ -1,4 +1,5 @@
-import type { FlagsDef } from "@crustjs/core";
+import { defineFlag } from "crustjs";
+import type { FlagsDef } from "crustjs";
 
 import { UsageError } from "#errors.ts";
 import { HarnessIds } from "#harness/ids.ts";
@@ -10,6 +11,8 @@ import { Ui } from "#ui.ts";
 import { hasLocalLayer, loadLocalWorkspace, loadWorkspace, releasePeerNames } from "#workspace.ts";
 import type { Workspace } from "#workspace.ts";
 
+export const NegatableFlag = defineFlag({ type: "boolean", negatable: true });
+
 /** Flags that every command accepts. */
 export const CommonFlagDefs = {
   agent: {
@@ -18,20 +21,20 @@ export const CommonFlagDefs = {
     short: "a",
     type: "string",
   },
-  "dry-run": { description: "Print the plan. Write nothing.", type: "boolean" },
-  global: { description: "Use global scope", short: "g", type: "boolean" },
-  yes: { description: "Skip confirmation prompts", short: "y", type: "boolean" },
+  "dry-run": { description: "Print the plan. Write nothing.", ...NegatableFlag },
+  global: { description: "Use global scope", short: "g", ...NegatableFlag },
+  yes: { description: "Skip confirmation prompts", short: "y", ...NegatableFlag },
 } as const satisfies FlagsDef;
 
 /** Flags of `sync` and `install`. */
 export const InstallFlagDefs = {
   force: {
     description: "Reinstall everything. Replace unmanaged MCP entries of the same name.",
-    type: "boolean",
+    ...NegatableFlag,
   },
   "frozen-lockfile": {
     description: "Fail if anything is out of date, and write nothing. Default when CI is set.",
-    type: "boolean",
+    ...NegatableFlag,
   },
 } as const satisfies FlagsDef;
 
@@ -40,30 +43,30 @@ export const LocalFlagDef = {
   local: {
     description: "Use .agents/agents.local.toml in the selected scope",
     short: "l",
-    type: "boolean",
+    ...NegatableFlag,
   },
 } as const satisfies FlagsDef;
 
 export const ForceFlagDef = {
-  force: { description: "Replace an entry of the same name", type: "boolean" },
+  force: { description: "Replace an entry of the same name", ...NegatableFlag },
 } as const satisfies FlagsDef;
 
 export const JsonFlagDef = {
-  json: { description: "Machine-readable output", type: "boolean" },
+  json: { description: "Machine-readable output", ...NegatableFlag },
 } as const satisfies FlagsDef;
 
 export const ListFlagDefs = {
   ...JsonFlagDef,
-  verbose: { description: "Show full references and harnesses on each row", type: "boolean" },
+  verbose: { description: "Show full references and harnesses on each row", ...NegatableFlag },
 } as const satisfies FlagsDef;
 
 export const InteractiveFlagDef = {
-  interactive: { description: "Choose from a searchable list", short: "i", type: "boolean" },
+  interactive: { description: "Choose from a searchable list", short: "i", ...NegatableFlag },
 } as const satisfies FlagsDef;
 
 export const MutationFlagDefs = {
   ...JsonFlagDef,
-  verbose: { description: "Show paths affected by changes", type: "boolean" },
+  verbose: { description: "Show paths affected by changes", ...NegatableFlag },
 } as const satisfies FlagsDef;
 
 export function startMutation(flags: {

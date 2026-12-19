@@ -1,7 +1,8 @@
-import { defineCommand } from "@crustjs/core";
-import type { FlagsDef } from "@crustjs/core";
+import { defineCommand } from "crustjs";
+import type { FlagsDef } from "crustjs";
 
 import {
+  NegatableFlag,
   CommonFlagDefs,
   MutationFlagDefs,
   startMutation,
@@ -14,8 +15,8 @@ import { addSkills } from "#skills/index.ts";
 
 /** Flags that choose skills from a source. `install <source>` accepts them too. */
 export const AddSkillFlagDefs = {
-  copy: { description: "Copy into each harness directory instead of linking", type: "boolean" },
-  list: { description: "List the skills in the source. Install nothing.", type: "boolean" },
+  copy: { description: "Copy into each harness directory instead of linking", ...NegatableFlag },
+  list: { description: "List the skills in the source. Install nothing.", ...NegatableFlag },
   rename: { description: "Install one selected skill under another name", type: "string" },
   skill: {
     description: "Skills to take from the source. '*' selects all. Repeatable.",

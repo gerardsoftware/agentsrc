@@ -1,6 +1,6 @@
-import { defineCommand } from "@crustjs/core";
+import { defineCommand } from "crustjs";
 
-import { CommonFlagDefs, JsonFlagDef, parseAgents } from "#commands/flags.ts";
+import { NegatableFlag, CommonFlagDefs, JsonFlagDef, parseAgents } from "#commands/flags.ts";
 import { initialize } from "#init/index.ts";
 import { Ui } from "#ui.ts";
 
@@ -24,7 +24,7 @@ export const InitCommand = defineCommand(
           description: "Import an MCP name or harness:name; '*' selects all",
         },
         list: {
-          type: "boolean",
+          ...NegatableFlag,
           short: "l",
           description: "Show detected harnesses and import candidates without writing",
         },

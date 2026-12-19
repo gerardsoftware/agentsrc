@@ -1,4 +1,4 @@
-import { defineCommand } from "@crustjs/core";
+import { defineCommand } from "crustjs";
 
 import { AddCommand } from "#commands/skills/add.ts";
 import { InstallCommand } from "#commands/skills/install.ts";

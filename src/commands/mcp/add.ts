@@ -1,5 +1,5 @@
-import { defineCommand } from "@crustjs/core";
-import type { FlagsDef } from "@crustjs/core";
+import { defineArg, defineCommand } from "crustjs";
+import type { FlagsDef, InferFlags } from "crustjs";
 
 import {
   CommonFlagDefs,
@@ -36,18 +36,11 @@ export const AddServerFlagDefs = {
   },
 } as const satisfies FlagsDef;
 
-interface AddServerFlags {
-  env: Array<string> | undefined;
-  header: Array<string> | undefined;
-  name: string | undefined;
-  transport: "http" | "sse" | undefined;
-}
-
 /** Builds the request of `mcp add <spec>` and of `mcp install <spec>`. */
 export function toAddRequest(
   spec: string,
   command: Array<string>,
-  flags: AddServerFlags
+  flags: InferFlags<typeof AddServerFlagDefs>
 ): AddRequest {
   return {
     command,
@@ -59,81 +52,83 @@ export function toAddRequest(
   };
 }
 
-export function createAddCommand(tail: Array<string> | undefined) {
-  return defineCommand(
-    "add",
-    {
-      description: "Add an MCP server to the manifest and install it",
-      sections: [
-        {
-          body: [
-            "arc mcp add npm:@upstash/context7-mcp",
-            "arc mcp add https://mcp.example.com/mcp --name remote-tools",
-            "arc mcp add local-tools -- node ./server.js",
-            "arc mcp add --local https://mcp.example.com/mcp --name my-tools",
-            "",
-            "The npm: prefix is optional.",
-            "For a local command, put arc options before -- and command arguments after the executable.",
-            "Run arc mcp add without a source to enter server details in a terminal.",
-          ].join("\n"),
-          title: "Examples",
-        },
-      ],
-      usage: [
-        "arc mcp add [options]",
-        "arc mcp add <npm-package> [options]",
-        "arc mcp add <url> [options]",
-        "arc mcp add <name> [options] -- <command> [args...]",
-      ].join("\n  "),
-    },
-    (command) =>
-      command
-        .args({
-          description: "An npm package, an HTTP(S) URL, or a local server name",
-          name: "spec",
-          type: "string",
-        })
-        .flags({
-          ...CommonFlagDefs,
-          ...MutationFlagDefs,
-          ...LocalFlagDef,
-          ...ForceFlagDef,
-          ...AddServerFlagDefs,
-        })
-        .action(async ({ args, flags, rawArgs, signal }) => {
-          startMutation(flags);
-          const { spec, command: commandArgs } = resolveAddInput(args.spec ?? "", rawArgs, tail);
-          const request = toAddRequest(spec, commandArgs ?? [], flags);
+export const ServerCommandArg = defineArg("command", {
+  type: "string",
+  variadic: "afterDoubleDash",
+  description: "Local executable and its arguments",
+});
 
-          const server = await completeAddRequest(request, {
-            canPrompt: !flags.yes && Ui.isInteractive(),
-            isCommand: commandArgs !== undefined,
-            signal,
-          });
+export const AddCommand = defineCommand(
+  "add",
+  {
+    description: "Add an MCP server to the manifest and install it",
+    sections: [
+      {
+        body: [
+          "arc mcp add npm:@upstash/context7-mcp",
+          "arc mcp add https://mcp.example.com/mcp --name remote-tools",
+          "arc mcp add local-tools -- node ./server.js",
+          "arc mcp add --local https://mcp.example.com/mcp --name my-tools",
+          "",
+          "The npm: prefix is optional.",
+          "For a local command, put arc options before -- and command arguments after the executable.",
+          "Run arc mcp add without a source to enter server details in a terminal.",
+        ].join("\n"),
+        title: "Examples",
+      },
+    ],
+    usage: [
+      "arc mcp add [options]",
+      "arc mcp add <npm-package> [options]",
+      "arc mcp add <url> [options]",
+      "arc mcp add <name> [options] -- <command> [args...]",
+    ].join("\n  "),
+  },
+  (command) =>
+    command
+      .args({
+        description: "An npm package, an HTTP(S) URL, or a local server name",
+        name: "spec",
+        type: "string",
+      })
+      .args(ServerCommandArg)
+      .flags({
+        ...CommonFlagDefs,
+        ...MutationFlagDefs,
+        ...LocalFlagDef,
+        ...ForceFlagDef,
+        ...AddServerFlagDefs,
+      })
+      .action(async ({ args, flags, signal }) => {
+        startMutation(flags);
+        const { spec, command: commandArgs } = resolveAddInput(args.spec, args.command);
+        const request = toAddRequest(spec, commandArgs ?? [], flags);
 
-          if (server === null) {
-            Ui.info("MCP add canceled.");
+        const server = await completeAddRequest(request, {
+          canPrompt: !flags.yes && Ui.isInteractive(),
+          isCommand: commandArgs !== undefined,
+          signal,
+        });
 
-            return;
-          }
+        if (server === null) {
+          Ui.info("MCP add canceled.");
 
-          const workspace = await openWorkspace(flags);
-          await addServer(workspace, server, { force: flags.force ?? false });
-        })
-  );
-}
+          return;
+        }
 
-export function resolveAddInput(
-  spec: string,
-  rawArgs: Array<string>,
-  tail: Array<string> | undefined
-) {
-  if (tail === undefined || (rawArgs.length === 0 && hasServerSourcePrefix(spec))) {
-    return { spec, command: undefined };
+        const workspace = await openWorkspace(flags);
+        await addServer(workspace, server, { force: flags.force ?? false });
+      })
+);
+
+export function resolveAddInput(spec: string | undefined, command: Array<string> | undefined) {
+  // A single explicit URL or npm: source can go on either side of `--`.
+  const source = spec ?? command?.[0] ?? "";
+  const hasSingleSource = spec === undefined ? command?.length === 1 : command?.length === 0;
+
+  if (hasSingleSource && hasServerSourcePrefix(source)) {
+    return { spec: source, command: undefined };
   }
 
-  // Crust consumes the first token after -- as the spec when no positional comes before --.
-  const name = rawArgs.length === tail.length ? spec : "";
-
-  return { spec: name, command: tail };
+  return { spec: spec ?? "", command };
 }

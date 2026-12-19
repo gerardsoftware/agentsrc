@@ -1,6 +1,7 @@
-import { defineCommand } from "@crustjs/core";
+import { defineCommand } from "crustjs";
 
 import {
+  NegatableFlag,
   CommonFlagDefs,
   MutationFlagDefs,
   startMutation,
@@ -29,9 +30,9 @@ export const SyncCommand = defineCommand(
         ...CommonFlagDefs,
         ...MutationFlagDefs,
         ...InstallFlagDefs,
-        ci: { type: "boolean", description: "Use --no-ci to skip sync when CI is set." },
+        ci: { ...NegatableFlag, description: "Use --no-ci to skip sync when CI is set." },
         update: {
-          type: "boolean",
+          ...NegatableFlag,
           description: "Use --no-update to skip checking for skill updates.",
         },
       })

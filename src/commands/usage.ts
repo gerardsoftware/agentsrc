@@ -1,7 +1,7 @@
-import { defineCommand } from "@crustjs/core";
+import { defineCommand } from "crustjs";
 import { ZodError } from "zod";
 
-import { JsonFlagDef } from "#commands/flags.ts";
+import { NegatableFlag, JsonFlagDef } from "#commands/flags.ts";
 import { ReportedError, UsageError } from "#errors.ts";
 import { HarnessNames } from "#harness/ids.ts";
 import { AllAdapters } from "#harness/registry.ts";
@@ -30,8 +30,8 @@ const ResetCommand = defineCommand(
       .args(HarnessArg)
       .flags({
         ...JsonFlagDef,
-        next: { type: "boolean", description: "Choose the reset that expires first" },
-        yes: { type: "boolean", short: "y", description: "Claim without confirmation" },
+        next: { ...NegatableFlag, description: "Choose the reset that expires first" },
+        yes: { ...NegatableFlag, short: "y", description: "Claim without confirmation" },
         credit: {
           type: "string",
           description: "Explicit credit ID, including when retrying a claim",

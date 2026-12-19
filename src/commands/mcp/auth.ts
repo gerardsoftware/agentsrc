@@ -1,6 +1,12 @@
-import { defineCommand } from "@crustjs/core";
+import { defineCommand } from "crustjs";
 
-import { CommonFlagDefs, JsonFlagDef, openLocalLayer, openWorkspace } from "#commands/flags.ts";
+import {
+  NegatableFlag,
+  CommonFlagDefs,
+  JsonFlagDef,
+  openLocalLayer,
+  openWorkspace,
+} from "#commands/flags.ts";
 import { authServers } from "#mcp/auth.ts";
 import { Ui } from "#ui.ts";
 
@@ -30,11 +36,11 @@ export const AuthCommand = defineCommand(
         },
         force: {
           description: "Re-authenticate even if a harness already reports authenticated",
-          type: "boolean",
+          ...NegatableFlag,
         },
         status: {
           description: "Only check and display authentication status without logging in",
-          type: "boolean",
+          ...NegatableFlag,
         },
       })
       .action(async ({ args, flags }) => {

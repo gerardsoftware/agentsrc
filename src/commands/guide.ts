@@ -1,4 +1,4 @@
-import { defineCommand } from "@crustjs/core";
+import { defineCommand } from "crustjs";
 
 import { JsonFlagDef } from "#commands/flags.ts";
 import { UsageError } from "#errors.ts";

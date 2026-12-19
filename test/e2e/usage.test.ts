@@ -212,6 +212,7 @@ test.each([
 test.each([
   { args: ["sync", "--dry-run"], dryRun: true },
   { args: ["skills", "update"], dryRun: false },
+  { args: ["mcp", "unknown", "--dry-run"], dryRun: true },
   { args: ["mcp", "add", "--dry-run", "--no-dry-run"], dryRun: false },
 ])("parser errors retain the mutation report for %o", async ({ args, dryRun }) => {
   const sandbox = await createSandbox();

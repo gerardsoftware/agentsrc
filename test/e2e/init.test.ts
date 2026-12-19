@@ -2,13 +2,29 @@ import { beforeAll, expect, test } from "bun:test";
 import { lstat, mkdir, readlink, realpath, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 
-import { buildCli, createSandbox } from "#test/support/cli.ts";
+import { buildCli, cliInvocation, createSandbox } from "#test/support/cli.ts";
 import { readFileText, snapshotFiles, writeFiles } from "#test/support/temp.ts";
+import { driveTerminal } from "#test/support/terminal.ts";
 import { parseToml } from "#util/toml-edit.ts";
 
 beforeAll(buildCli);
 
 const Skill = "---\nname: style\ndescription: Local style\n---\nUse clear names.\n";
+
+test.skipIf(process.platform === "win32")(
+  "cancelling init reports the interruption without creating a manifest",
+  async () => {
+    const sandbox = await createSandbox();
+    const result = await driveTerminal({
+      ...(await cliInvocation(sandbox.home, sandbox.project, ["init"])),
+      answers: [["Which harnesses should this manifest target?", "\u0003"]],
+    });
+
+    expect(result.code, result.output).toBe(130);
+    expect(result.output).toContain("Prompt was cancelled.");
+    expect(await Bun.file(path.join(sandbox.project, ".agents/agents.toml")).exists()).toBe(false);
+  }
+);
 
 test("project init detects only project harnesses and imports only selected entries", async () => {
   const sandbox = await createSandbox([".codex"]);

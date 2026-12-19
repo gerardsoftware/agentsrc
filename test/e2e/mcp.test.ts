@@ -624,13 +624,25 @@ test("install refuses a server with an explicit frozen lockfile before writing",
 
 test("install keeps the executable after -- when --name supplies the server name", async () => {
   const sandbox = await createProject('agents = ["claude-code"]\n');
-  const result = await sandbox.agents(["mcp", "install", "--name", "db", "--", "node", "db.js"]);
+  const args = ["my server.js", "--help", "--json", "--", "x"];
+  const result = await sandbox.agents(["mcp", "i", "--name", "db", "--", "node", ...args]);
 
   expect(result.code).toBe(0);
+  expect(result.stdout).toBe("");
   expect(JSON.parse(await readFileText(sandbox.project, ".mcp.json")).mcpServers.db).toEqual({
     command: "node",
-    args: ["db.js"],
+    args,
   });
+});
+
+test("install with an empty command tail does not install the manifest", async () => {
+  const sandbox = await createProject('agents = ["claude-code"]\n[mcp.db]\ncommand = "db"\n');
+  const result = await sandbox.agents(["mcp", "install", "--json", "--"]);
+
+  expect(result.code).toBe(2);
+  expect(JSON.parse(result.stdout).errors).toEqual(["Pass an executable after `--`."]);
+  expect(result.stderr).toBe("");
+  expect(await Bun.file(path.join(sandbox.project, ".mcp.json")).exists()).toBe(false);
 });
 
 test.each(["linear", "context7"])(

@@ -55,3 +55,12 @@ test.each(["unknown", "--all"])(
     expect(JSON.parse(result.stdout)).toEqual({ errors: [expect.stringContaining(argument)] });
   }
 );
+
+test("guide suggests a misspelled flag on stderr when JSON is disabled", async () => {
+  const sandbox = await createSandbox();
+  const result = await sandbox.agents(["guide", "--json", "--no-json", "--jsn"]);
+
+  expect(result.code).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain('Did you mean "--json"?');
+});
