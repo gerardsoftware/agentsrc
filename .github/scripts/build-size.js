@@ -168,11 +168,11 @@ function measurePackage(spec) {
 function row(label, before, after, count = false) {
   const format = (value) => (count ? String(value) : (value / 1_048_576).toFixed(2));
   if (before === undefined) {
-    return `| ${label} | — | ${format(after)} | ⚪ — |`;
+    return `| ${label} | — | ${format(after)} | — ⚪ |`;
   }
   const delta = after - before;
   const percent = before ? (delta / before) * 100 : 0;
   const light = delta <= 0 ? "🟢" : delta * 100 >= before * 5 ? "🔴" : "🟡";
   const change = count || !before ? String(delta) : percent.toFixed(2) + "%";
-  return `| ${label} | ${format(before)} | ${format(after)} | ${light} ${delta > 0 ? "+" : ""}${change} |`;
+  return `| ${label} | ${format(before)} | ${format(after)} | ${delta > 0 ? "+" : ""}${change} ${light} |`;
 }
