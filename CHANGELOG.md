@@ -1,5 +1,25 @@
 # agentsrc
 
+## 0.9.2
+
+### CLI
+
+- **Command help and argument parsing** — Arc now suggests corrections for misspelled flags and
+  shows aliases and repeatable options in command help. Existing `--no-` flags still work even when
+  help lists only the positive form. ([#42](https://github.com/gerardsoftware/agentsrc/pull/42))
+
+  Arc reports unexpected arguments after `--` instead of silently ignoring them. `mcp add` and
+  `mcp install` still forward local commands and their arguments after `--`.
+
+### Installation
+
+- **Standalone runtime** — Arc’s standalone executables now bundle stable Bun 1.5.0 in place of a
+  canary build. ([#39](https://github.com/gerardsoftware/agentsrc/pull/39))
+
+### Contributors
+
+[@chenxin-yan](https://github.com/chenxin-yan), [@gerardbalaoro](https://github.com/gerardbalaoro)
+
 ## 0.9.1
 
 ### Sync
