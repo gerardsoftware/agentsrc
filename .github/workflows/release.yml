@@ -22,6 +22,8 @@ jobs:
     name: Publish
     outputs:
       published: ${{ steps.changesets.outputs.published }}
+      version: ${{ steps.assets.outputs.version }}
+      homebrew_assets: ${{ steps.assets.outputs.homebrew_assets }}
     if: github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-latest
@@ -66,6 +68,7 @@ jobs:
           path: release
           merge-multiple: true
       - name: Attach standalone binaries and checksums
+        id: assets
         if: steps.changesets.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ steps.release-app.outputs.token }}
@@ -73,13 +76,25 @@ jobs:
           version=$(node -p "require('./package.json').version")
           cat release/*.sha256 > release/SHA256SUMS
           gh release upload "v${version}" release/*.tar.gz release/*.sha256 release/SHA256SUMS --clobber
+          assets=$(jq -cn --arg version "$version" '{
+            "macos-arm64": ("agentsrc-v" + $version + "-macos-arm64.tar.gz"),
+            "macos-x64": ("agentsrc-v" + $version + "-macos-x64.tar.gz"),
+            "linux-arm64": ("agentsrc-v" + $version + "-linux-arm64.tar.gz"),
+            "linux-x64": ("agentsrc-v" + $version + "-linux-x64.tar.gz")
+          }')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "homebrew_assets=$assets" >> "$GITHUB_OUTPUT"
 
   notify-homebrew:
     needs: publish
     if: needs.publish.outputs.published == 'true'
     permissions:
       contents: read
-    uses: gerardsoftware/actions/.github/workflows/notify-homebrew.yml@1c9cdd0638ff591ba34ec29c91bca10f45fbbc10
+    uses: gerardsoftware/actions/.github/workflows/notify-homebrew.yml@e82d32a4d0f9119a7d2ed270c5f1e156ab770ddd
+    with:
+      package: agentsrc
+      version: ${{ needs.publish.outputs.version }}
+      assets: ${{ needs.publish.outputs.homebrew_assets }}
     secrets:
       RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
